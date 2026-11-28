@@ -260,6 +260,7 @@ export async function executeDualProfileRouting(
   departureTimestamp: number,
   options?: {
     timeoutMs?: number;
+    baseFlags?: number;
     onProgress?: (stage: RoutingProfile) => void;
   }
 ): Promise<{
@@ -267,6 +268,7 @@ export async function executeDualProfileRouting(
   fewestTransfers: RoutingSegment[];
 }> {
   const timeoutMs = options?.timeoutMs ?? 8000;
+  const baseFlags = options?.baseFlags ?? ROUTING_FLAG_NONE;
 
   function runSingleQuery(
     profile: RoutingProfile,
@@ -328,15 +330,15 @@ export async function executeDualProfileRouting(
     });
   }
 
-  // 1. Query Fastest (flags: 0)
+  // 1. Query Fastest (flags: baseFlags)
   options?.onProgress?.('fastest');
-  const fastest = await runSingleQuery('fastest', ROUTING_FLAG_NONE, 'query-fastest');
+  const fastest = await runSingleQuery('fastest', baseFlags, 'query-fastest');
 
-  // 2. Query Fewest Transfers (flags: 2) sequentially
+  // 2. Query Fewest Transfers (flags: baseFlags | avoid_transfers) sequentially
   options?.onProgress?.('fewest_transfers');
   const fewestTransfers = await runSingleQuery(
     'fewest_transfers',
-    ROUTING_FLAG_AVOID_TRANSFERS,
+    baseFlags | ROUTING_FLAG_AVOID_TRANSFERS,
     'query-transfers'
   );
 

@@ -6,11 +6,103 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"sort"
+	"strings"
 	"unsafe"
+
+	"observer/internal/gtfs"
 
 	"github.com/cespare/xxhash/v2"
 )
+
+// PWAStopJSON matches DeriveeWeb/public/data/stops.json schema (id aligned with timetable.bin index).
+type PWAStopJSON struct {
+	ID     int     `json:"id"`
+	Name   string  `json:"name"`
+	Lat    float64 `json:"lat"`
+	Lon    float64 `json:"lon"`
+	GtfsID string  `json:"gtfs_id"`
+}
+
+// PWARouteMetaJSON matches DeriveeWeb/public/data/routes.json schema.
+type PWARouteMetaJSON struct {
+	ShortName string `json:"shortName"`
+	Color     string `json:"color"`
+	TextColor string `json:"textColor"`
+}
+
+// WriteStopsJSON writes stops ordered strictly by tt.IndexToStopID so numeric IDs match timetable.bin.
+func WriteStopsJSON(tt *CompiledTimetable, stopsMap map[string]gtfs.Stop, outputPath string) error {
+	if tt == nil {
+		return fmt.Errorf("compiled timetable is nil")
+	}
+	out := make([]PWAStopJSON, 0, len(tt.IndexToStopID))
+	round6 := func(v float64) float64 {
+		return math.Round(v*1e6) / 1e6
+	}
+	for idx, stopID := range tt.IndexToStopID {
+		st, ok := stopsMap[stopID]
+		if !ok {
+			out = append(out, PWAStopJSON{
+				ID:     idx,
+				Name:   stopID,
+				GtfsID: stopID,
+			})
+			continue
+		}
+		out = append(out, PWAStopJSON{
+			ID:     idx,
+			Name:   st.StopName,
+			Lat:    round6(st.StopLat),
+			Lon:    round6(st.StopLon),
+			GtfsID: stopID,
+		})
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		return fmt.Errorf("failed to marshal stops JSON: %w", err)
+	}
+	return os.WriteFile(outputPath, data, 0644)
+}
+
+// WriteRoutesJSON writes route badge metadata keyed by cleaned route ID for PWA consumption.
+func WriteRoutesJSON(routesMap map[string]gtfs.Route, outputPath string) error {
+	out := make(map[string]PWARouteMetaJSON, len(routesMap))
+	routeIDs := make([]string, 0, len(routesMap))
+	for id := range routesMap {
+		routeIDs = append(routeIDs, id)
+	}
+	sort.Strings(routeIDs)
+
+	for _, id := range routeIDs {
+		r := routesMap[id]
+		cleanID := strings.TrimSpace(id)
+		short := strings.TrimSpace(r.RouteShortName)
+		if short == "" {
+			short = cleanID
+		}
+		color := strings.ToUpper(strings.TrimSpace(strings.TrimPrefix(r.RouteColor, "#")))
+		if color == "" {
+			color = "7C858C"
+		}
+		textColor := strings.ToUpper(strings.TrimSpace(strings.TrimPrefix(r.RouteTextColor, "#")))
+		if textColor == "" {
+			textColor = "FFFFFF"
+		}
+		out[cleanID] = PWARouteMetaJSON{
+			ShortName: short,
+			Color:     color,
+			TextColor: textColor,
+		}
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return fmt.Errorf("failed to marshal routes JSON: %w", err)
+	}
+	return os.WriteFile(outputPath, data, 0644)
+}
 
 // WritePatternsJSON serializes pattern metadata to a JSON file
 func WritePatternsJSON(patterns []RoutePatternMeta, outputPath string) error {

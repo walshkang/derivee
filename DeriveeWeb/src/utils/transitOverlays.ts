@@ -1,5 +1,6 @@
 import type { LineLayerSpecification, CircleLayerSpecification } from 'maplibre-gl';
 import type { StopItem } from '../types/routing.ts';
+import type { StreetLegSpec } from '../types/streetRouting.ts';
 
 export const TRANSIT_LINES_SOURCE_ID = 'transit-lines';
 export const TRANSIT_LINES_CASING_LAYER_ID = 'transit-lines-casing';
@@ -9,6 +10,9 @@ export const TRANSIT_STATIONS_LAYER_ID = 'transit-stations-layer';
 export const TRANSIT_HIGHLIGHTED_SECTION_SOURCE_ID = 'transit-highlighted-section';
 export const TRANSIT_HIGHLIGHTED_SECTION_CASING_LAYER_ID = 'transit-highlighted-section-casing';
 export const TRANSIT_HIGHLIGHTED_SECTION_LAYER_ID = 'transit-highlighted-section-layer';
+export const STREET_LEGS_SOURCE_ID = 'derivee-street-legs';
+export const STREET_LEGS_DASHED_LAYER_ID = 'derivee-street-legs-dashed';
+export const STREET_LEGS_SOLID_LAYER_ID = 'derivee-street-legs-solid';
 
 export const RIBBON_PAINT_LINE_COLOR = ['get', 'trunk_color_hex'] as const;
 
@@ -823,5 +827,130 @@ export function highlightRouteOnMap(
     }
   } catch {
     // Graceful degrade: do not crash on missing layers or style transitions
+  }
+}
+
+export interface StreetLegFeatureCollection {
+  type: 'FeatureCollection';
+  features: Array<{
+    type: 'Feature';
+    geometry: {
+      type: 'LineString';
+      coordinates: Array<[number, number]>;
+    };
+    properties: {
+      id: string;
+      mode: string;
+      bikeVariant: string;
+      hydrationStatus: 'heuristic' | 'snapped' | 'offline';
+      color: string;
+    };
+  }>;
+}
+
+export function buildStreetLegsGeoJSON(
+  streetLegs: StreetLegSpec[]
+): StreetLegFeatureCollection {
+  const features: StreetLegFeatureCollection['features'] = [];
+  for (const leg of streetLegs) {
+    if (!leg.coordinates || leg.coordinates.length < 2) continue;
+    const color =
+      leg.mode === 'ebike'
+        ? '#0891b2'
+        : leg.mode === 'bike'
+          ? '#10b981'
+          : '#FFB300';
+    features.push({
+      type: 'Feature',
+      geometry: {
+        type: 'LineString',
+        coordinates: leg.coordinates,
+      },
+      properties: {
+        id: leg.id,
+        mode: leg.mode,
+        bikeVariant: leg.bikeVariant ?? '',
+        hydrationStatus: leg.hydrationStatus,
+        color,
+      },
+    });
+  }
+  return {
+    type: 'FeatureCollection',
+    features,
+  };
+}
+
+/**
+ * Updates MapLibre street leg layers without resetting viewport bounds (zero camera jerk on Phase 2 swap).
+ * Phase 1 (`heuristic` / `offline`) renders dashed; Phase 2 (`snapped`) renders solid.
+ */
+export function updateStreetLegsOnMap(
+  map: any,
+  streetLegs: StreetLegSpec[]
+): void {
+  if (!map || typeof map.getSource !== 'function') return;
+  try {
+    const geojson = buildStreetLegsGeoJSON(streetLegs);
+    const existingSource = map.getSource(STREET_LEGS_SOURCE_ID);
+
+    if (geojson.features.length === 0) {
+      if (existingSource && typeof existingSource.setData === 'function') {
+        existingSource.setData(geojson);
+      }
+      return;
+    }
+
+    if (existingSource && typeof existingSource.setData === 'function') {
+      existingSource.setData(geojson);
+    } else if (typeof map.addSource === 'function') {
+      map.addSource(STREET_LEGS_SOURCE_ID, {
+        type: 'geojson',
+        data: geojson,
+      });
+    }
+
+    if (
+      typeof map.getLayer === 'function' &&
+      typeof map.addLayer === 'function'
+    ) {
+      if (!map.getLayer(STREET_LEGS_DASHED_LAYER_ID)) {
+        map.addLayer({
+          id: STREET_LEGS_DASHED_LAYER_ID,
+          type: 'line',
+          source: STREET_LEGS_SOURCE_ID,
+          filter: ['!=', ['get', 'hydrationStatus'], 'snapped'],
+          layout: {
+            'line-cap': 'round',
+            'line-join': 'round',
+          },
+          paint: {
+            'line-color': ['get', 'color'],
+            'line-width': 3.5,
+            'line-dasharray': [2, 1.5],
+            'line-opacity': 0.9,
+          },
+        });
+      }
+      if (!map.getLayer(STREET_LEGS_SOLID_LAYER_ID)) {
+        map.addLayer({
+          id: STREET_LEGS_SOLID_LAYER_ID,
+          type: 'line',
+          source: STREET_LEGS_SOURCE_ID,
+          filter: ['==', ['get', 'hydrationStatus'], 'snapped'],
+          layout: {
+            'line-cap': 'round',
+            'line-join': 'round',
+          },
+          paint: {
+            'line-color': ['get', 'color'],
+            'line-width': 4.5,
+            'line-opacity': 0.95,
+          },
+        });
+      }
+    }
+  } catch {
+    // Degrade cleanly during style reloads
   }
 }

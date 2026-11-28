@@ -9,7 +9,10 @@ import type {
   RoutingWorkerOutgoingMessage,
   RoutingProfile,
   RoutePatternEntry,
+  StopItem,
+  RouteItem,
 } from '../types/routing.ts';
+import type { CandidateStopItem } from '../types/streetRouting.ts';
 import {
   ROUTING_FLAG_NONE,
   ROUTING_FLAG_AVOID_TRANSFERS,
@@ -33,6 +36,15 @@ export interface DeriveeWasmModule {
   _engine_load_walk_graph(enginePtr: number, buffer: number, size: number): number | boolean;
   _engine_compute_journey(enginePtr: number, paramsPtr: number): number;
   _engine_free_result(resultPtr: number): void;
+  _engine_find_candidate_stops?(
+    enginePtr: number,
+    lat: number,
+    lon: number,
+    maxRadius: number,
+    flags: number,
+    maxResults: number
+  ): number;
+  _engine_free_candidate_stops?(resPtr: number): void;
   _malloc(size: number): number;
   _free(ptr: number): void;
 }
@@ -266,6 +278,61 @@ export function computeJourneySegments(
   }
 }
 
+/**
+ * Decodes CandidateStopResult from WASM walk_graph.bin index discovery.
+ * Matches `#pragma pack(push, 1)` CandidateStop (30 bytes) in BoundedAStarRouter.hpp.
+ */
+export function findCandidateStops(
+  wasm: DeriveeWasmModule,
+  enginePtr: number,
+  lat: number,
+  lon: number,
+  maxRadiusMeters: number = 1200,
+  flags: number = ROUTING_FLAG_NONE,
+  maxResults: number = 6
+): CandidateStopItem[] {
+  if (typeof wasm._engine_find_candidate_stops !== 'function') {
+    return [];
+  }
+  const resPtr = wasm._engine_find_candidate_stops(
+    enginePtr,
+    lat,
+    lon,
+    maxRadiusMeters,
+    flags,
+    maxResults
+  );
+  if (!resPtr) {
+    return [];
+  }
+
+  try {
+    const resDv = new DataView(wasm.HEAPU8.buffer, resPtr, 8);
+    const stopsPtr = resDv.getUint32(0, true);
+    const count = resDv.getUint32(4, true);
+    const items: CandidateStopItem[] = [];
+
+    if (stopsPtr && count > 0) {
+      for (let i = 0; i < count; i++) {
+        const dv = new DataView(wasm.HEAPU8.buffer, stopsPtr + i * 30, 30);
+        items.push({
+          stop_id: dv.getUint32(0, true),
+          distance_meters: dv.getFloat32(4, true),
+          walk_duration_sec: dv.getUint32(8, true),
+          latitude: dv.getFloat32(12, true),
+          longitude: dv.getFloat32(16, true),
+          flags: dv.getUint16(20, true),
+          shade_percentage: dv.getFloat32(22, true),
+          pet_index_celsius: dv.getFloat32(26, true),
+        });
+      }
+    }
+    return items;
+  } finally {
+    wasm._engine_free_candidate_stops?.(resPtr);
+  }
+}
+
 export interface WorkerOrchestrationOptions {
   postMessage: (msg: RoutingWorkerOutgoingMessage) => void;
   loadWasm?: () => Promise<DeriveeWasmModule>;
@@ -279,9 +346,21 @@ export function createRoutingWorkerHandler(options: WorkerOrchestrationOptions) 
   let enginePtr: number | null = null;
   let isInitialized = false;
   let cachedPatterns: RoutePatternEntry[] | undefined;
-  let initPromise: Promise<{ loadTimeMs: number; patterns?: RoutePatternEntry[] }> | null = null;
+  let cachedPackStops: StopItem[] | undefined;
+  let cachedPackRoutes: Record<string, RouteItem> | undefined;
+  let initPromise: Promise<{
+    loadTimeMs: number;
+    patterns?: RoutePatternEntry[];
+    packStops?: StopItem[];
+    packRoutes?: Record<string, RouteItem>;
+  }> | null = null;
 
-  async function init(citySlug: string): Promise<{ loadTimeMs: number; patterns?: RoutePatternEntry[] }> {
+  async function init(citySlug: string): Promise<{
+    loadTimeMs: number;
+    patterns?: RoutePatternEntry[];
+    packStops?: StopItem[];
+    packRoutes?: Record<string, RouteItem>;
+  }> {
     const startTime = performance.now();
     const wasm = options.loadWasm ? await options.loadWasm() : await loadWasmModule();
     const ePtr = wasm._engine_create();
@@ -298,23 +377,45 @@ export function createRoutingWorkerHandler(options: WorkerOrchestrationOptions) 
     }
 
     let patternsTable: RoutePatternEntry[] | null = null;
+    let packStops: StopItem[] | null = null;
+    let packRoutes: Record<string, RouteItem> | null = null;
     try {
-      const root = await navigator.storage.getDirectory();
-      const cityDir = await root.getDirectoryHandle(citySlug, { create: false });
-      const patternsHandle = await cityDir.getFileHandle('patterns.json');
-      const file = await patternsHandle.getFile();
-      const text = await file.text();
-      patternsTable = JSON.parse(text);
+      if (typeof navigator !== 'undefined' && navigator.storage?.getDirectory) {
+        const root = await navigator.storage.getDirectory();
+        const cityDir = await root.getDirectoryHandle(citySlug, { create: false });
+        try {
+          const patternsHandle = await cityDir.getFileHandle('patterns.json');
+          patternsTable = JSON.parse(await (await patternsHandle.getFile()).text());
+        } catch {
+          patternsTable = null;
+        }
+        try {
+          const stopsHandle = await cityDir.getFileHandle('stops.json');
+          packStops = JSON.parse(await (await stopsHandle.getFile()).text());
+        } catch {
+          packStops = null;
+        }
+        try {
+          const routesHandle = await cityDir.getFileHandle('routes.json');
+          packRoutes = JSON.parse(await (await routesHandle.getFile()).text());
+        } catch {
+          packRoutes = null;
+        }
+      }
     } catch {
-      // Old pack or file absent: degrade gracefully to null
+      // Old pack or OPFS absent in test environment: degrade gracefully
       patternsTable = null;
     }
 
     cachedPatterns = patternsTable ?? undefined;
+    cachedPackStops = packStops ?? undefined;
+    cachedPackRoutes = packRoutes ?? undefined;
     isInitialized = true;
     return {
       loadTimeMs: Math.round(performance.now() - startTime),
       patterns: cachedPatterns,
+      packStops: cachedPackStops,
+      packRoutes: cachedPackRoutes,
     };
   }
 
@@ -323,7 +424,13 @@ export function createRoutingWorkerHandler(options: WorkerOrchestrationOptions) 
       switch (msg.type) {
         case 'INIT': {
           if (isInitialized && enginePtr) {
-            options.postMessage({ type: 'READY', loadTimeMs: 0, patterns: cachedPatterns });
+            options.postMessage({
+              type: 'READY',
+              loadTimeMs: 0,
+              patterns: cachedPatterns,
+              packStops: cachedPackStops,
+              packRoutes: cachedPackRoutes,
+            });
             return;
           }
 
@@ -341,7 +448,13 @@ export function createRoutingWorkerHandler(options: WorkerOrchestrationOptions) 
           try {
             const initResult = await Promise.race([initPromise, timeoutPromise]);
             if (timer) clearTimeout(timer);
-            options.postMessage({ type: 'READY', loadTimeMs: initResult.loadTimeMs, patterns: initResult.patterns });
+            options.postMessage({
+              type: 'READY',
+              loadTimeMs: initResult.loadTimeMs,
+              patterns: initResult.patterns,
+              packStops: initResult.packStops,
+              packRoutes: initResult.packRoutes,
+            });
           } catch (err: any) {
             if (timer) clearTimeout(timer);
             initPromise = null;
@@ -371,6 +484,27 @@ export function createRoutingWorkerHandler(options: WorkerOrchestrationOptions) 
             segments,
             profile,
             flags,
+            queryId: msg.queryId,
+          });
+          break;
+        }
+
+        case 'FIND_STOPS': {
+          if (!wasmModule || !enginePtr || !isInitialized) {
+            throw new Error('Routing engine is not initialized');
+          }
+          const stops = findCandidateStops(
+            wasmModule,
+            enginePtr,
+            msg.lat,
+            msg.lon,
+            msg.maxRadiusMeters ?? 1200,
+            msg.flags ?? ROUTING_FLAG_NONE,
+            msg.maxResults ?? 6
+          );
+          options.postMessage({
+            type: 'STOPS_RESULT',
+            stops,
             queryId: msg.queryId,
           });
           break;

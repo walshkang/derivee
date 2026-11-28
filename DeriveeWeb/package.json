@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --configLoader native",
-    "build": "python3 DeriveeCoreWasm/scripts/gen_stops.py && python3 DeriveeCoreWasm/scripts/gen_routes.py && tsc && vite build --configLoader native && node scripts/verify-precache.js",
-    "preview": "vite preview --configLoader native",
+    "dev": "vite",
+    "build": "python3 DeriveeCoreWasm/scripts/gen_stops.py && python3 DeriveeCoreWasm/scripts/gen_routes.py && tsc && vite build && node scripts/verify-precache.js",
+    "preview": "vite preview",
     "test": "node --test src/workers/__tests__/*.test.ts src/utils/__tests__/*.test.ts scripts/__tests__/*.test.mjs",
     "harness": "node scripts/diagnostic-harness.mjs",
     "ledger": "node scripts/generate-test-ledger.mjs"

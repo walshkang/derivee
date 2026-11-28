@@ -1,6 +1,15 @@
 import { getLiveArrivalsForStop } from './gtfs.ts';
+import {
+  getConfiguredStreetProvider,
+  handleStreetRouteBatch,
+  isValidNycCoord,
+  isValidStreetMode,
+  type StreetLegRequest,
+  type StreetRoutingEnv,
+} from './street.ts';
+import { getLiveCitiBikeDocks, getLiveMtaEquipmentOutages, searchNycPlacesGeocode } from './live.ts';
 
-export interface Env {
+export interface Env extends StreetRoutingEnv {
   PACK: R2Bucket;
   RATE_LIMITER?: RateLimit;
   ASSETS?: Fetcher;
@@ -26,7 +35,7 @@ function getPreflightHeaders(origin: string | null): Headers {
   const headers = new Headers({ Vary: 'Origin' });
   if (isAllowedOrigin(origin)) {
     headers.set('Access-Control-Allow-Origin', origin!);
-    headers.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     headers.set('Access-Control-Allow-Headers', 'Content-Type, Range');
     headers.set('Access-Control-Allow-Credentials', 'true');
     headers.set('Access-Control-Max-Age', '86400');
@@ -78,7 +87,124 @@ export default {
 
     // 2. Health check route: GET /api/health (unauthenticated)
     if (url.pathname === '/api/health' && request.method === 'GET') {
-      return jsonResponse({ ok: true }, 200, origin);
+      return jsonResponse(
+        {
+          ok: true,
+          streetRoutingProvider: getConfiguredStreetProvider(env),
+        },
+        200,
+        origin
+      );
+    }
+
+    // 2.2 Street routing hydration batch: POST /api/route/street
+    if (url.pathname === '/api/route/street' && request.method === 'POST') {
+      let body: { legs?: unknown[] } | undefined;
+      try {
+        body = (await request.json()) as { legs?: unknown[] };
+      } catch {
+        return jsonResponse({ error: 'invalid_json', results: {} }, 400, origin);
+      }
+
+      if (!body || !Array.isArray(body.legs) || body.legs.length === 0 || body.legs.length > 16) {
+        return jsonResponse(
+          { error: 'Expected 1 to 16 street legs', results: {} },
+          400,
+          origin
+        );
+      }
+
+      const validLegs: StreetLegRequest[] = [];
+      for (const item of body.legs) {
+        const raw = item as Partial<StreetLegRequest> | null;
+        if (
+          !raw ||
+          typeof raw.key !== 'string' ||
+          raw.key.length === 0 ||
+          raw.key.length > 180 ||
+          !isValidStreetMode(raw.mode) ||
+          !raw.from ||
+          !raw.to ||
+          !isValidNycCoord(raw.from.lat, raw.from.lng) ||
+          !isValidNycCoord(raw.to.lat, raw.to.lng)
+        ) {
+          return jsonResponse(
+            { error: 'Invalid street leg payload or out-of-bounds coordinate', results: {} },
+            400,
+            origin
+          );
+        }
+        validLegs.push({
+          key: raw.key,
+          mode: raw.mode,
+          from: { lat: raw.from.lat, lng: raw.from.lng },
+          to: { lat: raw.to.lat, lng: raw.to.lng },
+          fromSnapId: typeof raw.fromSnapId === 'string' ? raw.fromSnapId.slice(0, 80) : undefined,
+          toSnapId: typeof raw.toSnapId === 'string' ? raw.toSnapId.slice(0, 80) : undefined,
+          avoidStairs: Boolean(raw.avoidStairs),
+          timeMinutes:
+            typeof raw.timeMinutes === 'number' && Number.isFinite(raw.timeMinutes)
+              ? raw.timeMinutes
+              : undefined,
+        });
+      }
+
+      const payload = await handleStreetRouteBatch(validLegs, env);
+      return jsonResponse(payload, 200, origin, {
+        'Cache-Control': 'private, max-age=60',
+      });
+    }
+
+    // 2.3 Live Citi Bike GBFS docks: GET /api/live/citibike
+    if (url.pathname === '/api/live/citibike' && request.method === 'GET') {
+      const data = await getLiveCitiBikeDocks();
+      return jsonResponse(data, 200, origin, {
+        'Cache-Control': 'public, max-age=20, stale-while-revalidate=30',
+      });
+    }
+
+    // 2.35 Live MTA Elevator & Escalator outages: GET /api/live/ene
+    if (url.pathname === '/api/live/ene' && request.method === 'GET') {
+      const data = await getLiveMtaEquipmentOutages();
+      return jsonResponse(data, 200, origin, {
+        'Cache-Control': 'public, max-age=30, stale-while-revalidate=60',
+      });
+    }
+
+    // 2.4 Bounded NYC geocoder proxy: GET /api/places/geocode?q=...
+    if (url.pathname === '/api/places/geocode' && request.method === 'GET') {
+      const rawQ = url.searchParams.get('q') || '';
+      const result = await searchNycPlacesGeocode(rawQ);
+      if (result.error) {
+        return jsonResponse(result, 400, origin);
+      }
+      return jsonResponse(result, 200, origin, {
+        'Cache-Control': 'public, max-age=300',
+      });
+    }
+
+    // 2.45 Hourly Observer reliability summary: GET /api/delta?city=nyc
+    if (url.pathname === '/api/delta' && request.method === 'GET') {
+      const city = (url.searchParams.get('city') || 'nyc').replace(/[^a-z0-9_-]/gi, '') || 'nyc';
+      const deltaKey = `pwa-reliability-${city}.json`;
+      const obj = await env.PACK.get(deltaKey);
+      if (!obj) {
+        return jsonResponse(
+          { city, generated_at: 0, window_days: 30, routes: {} },
+          200,
+          origin,
+          { 'Cache-Control': 'public, max-age=120' }
+        );
+      }
+      const headers = new Headers({
+        'Content-Type': 'application/json',
+        'Cache-Control': 'public, max-age=900, stale-while-revalidate=1800',
+        ...getCorsHeaders(origin),
+      });
+      if (obj.httpEtag) {
+        headers.set('ETag', obj.httpEtag);
+      }
+      return new Response(obj.body, { status: 200, headers });
     }
 
     // 2.5 Realtime arrivals: GET /api/realtime/arrivals?stop_id=XXX (or ?stop=XXX)

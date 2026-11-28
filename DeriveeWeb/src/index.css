@@ -3836,5 +3836,172 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   color: var(--text-secondary);
 }
 
+/* Wave M-S1/M-S2 Multimodal & Street Steps UI */
+.endpoint-quick-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.endpoint-action-chip {
+  font-size: 0.74rem;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.endpoint-action-chip:hover,
+.endpoint-action-chip-active {
+  border-color: #FFB300;
+  color: var(--text-primary);
+}
+
+.badge-multimodal {
+  background: rgba(255, 179, 0, 0.16);
+  color: #d97706;
+  border: 1px solid rgba(255, 179, 0, 0.4);
+}
+
+.badge-reliability-good {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.badge-reliability-warn {
+  background: rgba(245, 158, 11, 0.14);
+  color: #d97706;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.street-leg-inline-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.street-leg-inline-meta {
+  color: var(--text-muted);
+  font-size: 0.8em;
+}
+
+.street-snapped-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+
+.street-advisory-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.75rem;
+  color: #d97706;
+  line-height: 1.3;
+}
+
+.resnapped-note-banner {
+  margin: 6px 0 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  background: rgba(255, 179, 0, 0.12);
+  border: 1px solid rgba(255, 179, 0, 0.35);
+  color: var(--text-primary);
+}
+
+.street-steps-accordion {
+  margin-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+}
+
+.street-steps-toggle {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.street-steps-list {
+  margin-top: 8px;
+  min-height: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.street-step-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.8rem;
+}
+
+.street-step-dist {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.accessibility-outage-banner {
+  margin: 6px 0 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #dc2626;
+}
+
+.step-free-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.step-free-toggle-btn[aria-pressed="true"] {
+  border-color: #FFB300;
+  background: rgba(255, 179, 0, 0.15);
+  color: var(--text-primary);
+}
+
 
 

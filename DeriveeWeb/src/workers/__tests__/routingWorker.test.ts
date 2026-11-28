@@ -6,8 +6,10 @@ import {
   createRoutingWorkerHandler,
   loadWasmModule,
   instantiateDeriveeCore,
+  findCandidateStops,
   TRIP_TRANSFER,
   ROUTE_TRANSFER,
+  type DeriveeWasmModule,
 } from '../routingEngine.ts';
 import type { RoutingWorkerOutgoingMessage } from '../../types/routing.ts';
 
@@ -136,6 +138,105 @@ describe('M3b Routing Worker Regression Tests', () => {
     it('matches exact native constants TRIP_TRANSFER and ROUTE_TRANSFER', () => {
       assert.strictEqual(TRIP_TRANSFER, 0xFFFFFFFF);
       assert.strictEqual(ROUTE_TRANSFER, 0xFFFF);
+    });
+  });
+
+  describe('Wave M-S1: WASM findCandidateStops binary marshaling & FIND_STOPS handler', () => {
+    function buildMockWasmWithCandidates(): { wasm: DeriveeWasmModule; getFreedPtr: () => number | null } {
+      const heap = new Uint8Array(4096);
+      const resPtr = 64;
+      const stopsPtr = 128;
+      let freedPtr: number | null = null;
+
+      // CandidateStopResult: stops*(128), count(2)
+      const resDv = new DataView(heap.buffer, resPtr, 8);
+      resDv.setUint32(0, stopsPtr, true);
+      resDv.setUint32(4, 2, true);
+
+      // Item 0 (30B)
+      const s0 = new DataView(heap.buffer, stopsPtr, 30);
+      s0.setUint32(0, 42, true);
+      s0.setFloat32(4, 315.5, true);
+      s0.setUint32(8, 240, true);
+      s0.setFloat32(12, 40.7173, true);
+      s0.setFloat32(16, -73.9569, true);
+      s0.setUint16(20, 1, true);
+      s0.setFloat32(22, 0.35, true);
+      s0.setFloat32(26, 23.5, true);
+
+      // Item 1 (30B)
+      const s1 = new DataView(heap.buffer, stopsPtr + 30, 30);
+      s1.setUint32(0, 88, true);
+      s1.setFloat32(4, 610, true);
+      s1.setUint32(8, 480, true);
+      s1.setFloat32(12, 40.7195, true);
+      s1.setFloat32(16, -73.9502, true);
+      s1.setUint16(20, 3, true);
+      s1.setFloat32(22, 0.1, true);
+      s1.setFloat32(26, 26.0, true);
+
+      const wasm: DeriveeWasmModule = {
+        HEAPU8: heap,
+        HEAP32: new Int32Array(heap.buffer),
+        HEAPF32: new Float32Array(heap.buffer),
+        _allocate_aligned: () => 256,
+        _engine_create: () => 1,
+        _engine_destroy: () => {},
+        _engine_load_timetable: () => 1,
+        _engine_load_ultra: () => 1,
+        _engine_load_walk_graph: () => 1,
+        _engine_compute_journey: () => 0,
+        _engine_free_result: () => {},
+        _engine_find_candidate_stops: () => resPtr,
+        _engine_free_candidate_stops: (ptr: number) => {
+          freedPtr = ptr;
+        },
+        _malloc: () => 512,
+        _free: () => {},
+      };
+
+      return { wasm, getFreedPtr: () => freedPtr };
+    }
+
+    it('decodes 30-byte packed CandidateStop structs and frees native memory', () => {
+      const { wasm, getFreedPtr } = buildMockWasmWithCandidates();
+      const candidates = findCandidateStops(wasm, 1, 40.72, -73.95, 1000, 0, 5);
+
+      assert.strictEqual(candidates.length, 2);
+      assert.strictEqual(candidates[0].stop_id, 42);
+      assert.ok(Math.abs(candidates[0].distance_meters - 315.5) < 0.01);
+      assert.strictEqual(candidates[0].walk_duration_sec, 240);
+      assert.ok(Math.abs(candidates[0].latitude - 40.7173) < 0.001);
+      assert.ok(Math.abs(candidates[0].longitude - -73.9569) < 0.001);
+      assert.strictEqual(candidates[0].flags, 1);
+      assert.strictEqual(candidates[1].stop_id, 88);
+      assert.strictEqual(getFreedPtr(), 64);
+    });
+
+    it('posts STOPS_RESULT for FIND_STOPS messages after INIT', async () => {
+      const { wasm } = buildMockWasmWithCandidates();
+      const messages: RoutingWorkerOutgoingMessage[] = [];
+      const handler = createRoutingWorkerHandler({
+        postMessage: (m) => messages.push(m),
+        loadWasm: async () => wasm,
+        hydrateBinaries: async () => {},
+      });
+
+      await handler({ type: 'INIT', city: 'nyc' });
+      await handler({
+        type: 'FIND_STOPS',
+        lat: 40.72,
+        lon: -73.95,
+        maxRadiusMeters: 900,
+        maxResults: 4,
+        queryId: 'find-1',
+      });
+
+      const stopsMsg = messages.find((m) => m.type === 'STOPS_RESULT');
+      assert.ok(stopsMsg && stopsMsg.type === 'STOPS_RESULT');
+      assert.strictEqual(stopsMsg.queryId, 'find-1');
+      assert.strictEqual(stopsMsg.stops.length, 2);
+      assert.strictEqual(stopsMsg.stops[0].stop_id, 42);
     });
   });
 });

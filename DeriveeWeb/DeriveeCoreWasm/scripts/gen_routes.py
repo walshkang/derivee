@@ -48,13 +48,16 @@ def main():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     repo_root = os.path.abspath(os.path.join(script_dir, '../../..'))
 
-    db_path = find_transit_db(repo_root)
-    if not db_path:
-        print("ERROR: valid transit.sqlite with 'routes' table not found in repo or candidates.", file=sys.stderr)
-        sys.exit(1)
-
     out_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(repo_root, 'DeriveeWeb/public/data/routes.json')
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
+
+    db_path = find_transit_db(repo_root)
+    if not db_path:
+        if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
+            print(f"[gen_routes] Valid transit.sqlite not found; preserving pre-built {out_path}")
+            sys.exit(0)
+        print("ERROR: valid transit.sqlite with 'routes' table not found in repo or candidates.", file=sys.stderr)
+        sys.exit(1)
 
     print(f"[gen_routes] Reading routes from {db_path}...")
     conn = sqlite3.connect(db_path)

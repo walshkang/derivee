@@ -187,9 +187,32 @@ func pollAndProcess(engine *processor.StopEventEngine, db *storage.Database, sta
 		log.Printf("Error uploading to R2: %v", err)
 		return
 	}
-	
+
 	// Cleanup local zst to save space
 	os.Remove(ZstPath)
+
+	// 8. Export and push compact hourly PWA reliability JSON (<50 KB, throttled to 60m)
+	pwaCity := os.Getenv("DERIVEE_CITY_SLUG")
+	if pwaCity == "" {
+		pwaCity = "nyc"
+	}
+	pwaStamp := ".pwa_reliability_stamp"
+	now := time.Now()
+	if storage.ShouldRunPeriodicTask(pwaStamp, now, time.Hour) {
+		pwaJSONPath := "pwa-reliability-" + pwaCity + ".json"
+		if err := db.ExportPWAReliabilitySummary(pwaCity, pwaJSONPath); err != nil {
+			log.Printf("Warning: Failed to export PWA reliability summary: %v", err)
+		} else {
+			if err := storage.UploadFileToR2(pwaJSONPath, pwaJSONPath, "application/json"); err != nil {
+				log.Printf("Warning: Failed to upload %s to R2: %v", pwaJSONPath, err)
+			} else {
+				log.Printf("Uploaded %s to R2", pwaJSONPath)
+				storage.MarkPeriodicTaskRun(pwaStamp, now)
+			}
+			os.Remove(pwaJSONPath)
+		}
+	}
+
 	log.Println("Cycle complete. Waiting for next interval.")
 }
 

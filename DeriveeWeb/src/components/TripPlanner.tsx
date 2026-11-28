@@ -8,12 +8,35 @@ import type {
   RoutingProfile,
   RoutePatternEntry,
 } from '../types/routing';
-import { RouteComparisonView } from './RouteComparisonView';
 import {
-  executeDualProfileRouting,
+  RouteComparisonView
+} from './RouteComparisonView';
+import {
   buildRankedItineraries,
   computeDepartureSeconds,
+  executeDualProfileRouting,
 } from '../utils/routeComparison';
+import {
+  collectActiveStreetLegs,
+  planMultimodalRoutes,
+} from '../utils/multimodalRouting';
+import {
+  fetchDeltaReliability,
+  fetchLiveCitiBike,
+  fetchLiveMtaOutages,
+  searchOnlinePlaces,
+} from '../api/client';
+import { ROUTING_FLAG_NONE, ROUTING_FLAG_WHEELCHAIR_ACCESSIBLE } from '../types/routing';
+import { useRouteHydration } from '../hooks/useRouteHydration';
+import type {
+  BikeDock,
+  DeltaReliabilitySummary,
+  EquipmentOutage,
+  MultimodalItinerary,
+  PlaceGeocodeItem,
+  RouteEndpoint,
+  StreetLegSpec,
+} from '../types/streetRouting';
 import { RoutingQueryWatchdog } from '../utils/tabSuspension';
 import { createRoutesMap } from '../utils/routeBadge';
 import { CityPicker } from './CityPicker';
@@ -24,6 +47,13 @@ import { LegDetailView } from './LegDetailView';
 import type { TransitLegDisplay } from '../utils/itineraryDisplay';
 import type { JourneyHighlightState } from './TransitOverlays';
 
+export interface PickedMapPoint {
+  target: 'origin' | 'dest';
+  lat: number;
+  lng: number;
+  nonce: number;
+}
+
 interface TripPlannerProps {
   isInstalled: boolean;
   onRoutesFound?: () => void;
@@ -32,6 +62,10 @@ interface TripPlannerProps {
     leg: TransitLegDisplay | null,
     highlight?: JourneyHighlightState | null
   ) => void;
+  onStreetLegsChange?: (legs: StreetLegSpec[]) => void;
+  pinPickTarget?: 'origin' | 'dest' | null;
+  onRequestMapPick?: (target: 'origin' | 'dest' | null) => void;
+  pickedMapPoint?: PickedMapPoint | null;
 }
 
 export function TripPlanner({
@@ -39,6 +73,10 @@ export function TripPlanner({
   onRoutesFound,
   onFocusedRouteIdChange,
   onSelectLeg,
+  onStreetLegsChange,
+  pinPickTarget = null,
+  onRequestMapPick,
+  pickedMapPoint = null,
 }: TripPlannerProps) {
   // Worker & Engine state
   const [worker, setWorker] = useState<Worker | null>(null);
@@ -59,6 +97,9 @@ export function TripPlanner({
   const [destInput, setDestInput] = useState<string>('');
   const [selectedOrigin, setSelectedOrigin] = useState<StopItem | null>(null);
   const [selectedDest, setSelectedDest] = useState<StopItem | null>(null);
+  const [originEndpoint, setOriginEndpoint] = useState<RouteEndpoint | null>(null);
+  const [destEndpoint, setDestEndpoint] = useState<RouteEndpoint | null>(null);
+  const [geoStatusMessage, setGeoStatusMessage] = useState<string | null>(null);
   const [showOriginDropdown, setShowOriginDropdown] = useState<boolean>(false);
   const [showDestDropdown, setShowDestDropdown] = useState<boolean>(false);
   const [departureTime, setDepartureTime] = useState<string>(() => {
@@ -71,10 +112,19 @@ export function TripPlanner({
   const [isRouting, setIsRouting] = useState<boolean>(false);
   const [fastestSegments, setFastestSegments] = useState<RoutingSegment[] | null>(null);
   const [fewestTransfersSegments, setFewestTransfersSegments] = useState<RoutingSegment[] | null>(null);
+  const [multimodalItineraries, setMultimodalItineraries] = useState<MultimodalItinerary[]>([]);
+  const [selectedItineraryId, setSelectedItineraryId] = useState<string | null>(null);
   const [activeProfile, setActiveProfile] = useState<RoutingProfile>('fastest');
   const [hasQueried, setHasQueried] = useState<boolean>(false);
   const [routeError, setRouteError] = useState<string | null>(null);
   const [selectedLeg, setSelectedLeg] = useState<TransitLegDisplay | null>(null);
+  const [selectedStreetLeg, setSelectedStreetLeg] = useState<StreetLegSpec | null>(null);
+  const [bikeDocks, setBikeDocks] = useState<BikeDock[]>([]);
+  const [outages, setOutages] = useState<EquipmentOutage[]>([]);
+  const [avoidStairs, setAvoidStairs] = useState<boolean>(false);
+  const [originGeoSuggestions, setOriginGeoSuggestions] = useState<PlaceGeocodeItem[]>([]);
+  const [destGeoSuggestions, setDestGeoSuggestions] = useState<PlaceGeocodeItem[]>([]);
+  const [reliabilitySummary, setReliabilitySummary] = useState<DeltaReliabilitySummary | null>(null);
 
 
   const originContainerRef = useRef<HTMLDivElement | null>(null);
@@ -156,6 +206,15 @@ export function TripPlanner({
         setEngineStatus('ready');
         setLoadTimeMs(data.loadTimeMs);
         setPatterns(data.patterns ?? null);
+        if (data.packStops && data.packStops.length > 0) {
+          setStops(data.packStops);
+          const nextMap = new Map<number, StopItem>();
+          for (const st of data.packStops) nextMap.set(st.id, st);
+          setStopsMap(nextMap);
+        }
+        if (data.packRoutes) {
+          setRoutesMap(createRoutesMap(data.packRoutes));
+        }
       } else if (data.type === 'ERROR' && data.queryId === undefined) {
         routingWatchdogRef.current?.stop();
         routingWatchdogRef.current = null;
@@ -201,6 +260,76 @@ export function TripPlanner({
   useEffect(() => {
     loadCities();
   }, []);
+
+  // 2.5 Fetch live Citi Bike inventory + hourly empirical reliability summary on mount/city change
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchLiveCitiBike(controller.signal).then((feed) => {
+      if (feed && Array.isArray(feed.docks)) {
+        setBikeDocks(feed.docks);
+      }
+    });
+    void fetchLiveMtaOutages(controller.signal).then((feed) => {
+      if (feed && Array.isArray(feed.outages)) {
+        setOutages(feed.outages);
+      }
+    });
+    void fetchDeltaReliability(cityPickerState.activeCitySlug, controller.signal).then(
+      (delta) => {
+        if (delta) setReliabilitySummary(delta);
+      }
+    );
+    return () => controller.abort();
+  }, [cityPickerState.activeCitySlug]);
+
+  // 2.6 Debounced bounded NYC address/place geocode lookup for Origin & Destination
+  useEffect(() => {
+    const trimmed = originInput.trim();
+    if (
+      !showOriginDropdown ||
+      trimmed.length < 3 ||
+      (selectedOrigin && trimmed === selectedOrigin.name) ||
+      (originEndpoint && trimmed === originEndpoint.label)
+    ) {
+      setOriginGeoSuggestions([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      const res = await searchOnlinePlaces(trimmed, controller.signal);
+      if (!controller.signal.aborted) {
+        setOriginGeoSuggestions(res);
+      }
+    }, 260);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [originInput, showOriginDropdown, selectedOrigin, originEndpoint]);
+
+  useEffect(() => {
+    const trimmed = destInput.trim();
+    if (
+      !showDestDropdown ||
+      trimmed.length < 3 ||
+      (selectedDest && trimmed === selectedDest.name) ||
+      (destEndpoint && trimmed === destEndpoint.label)
+    ) {
+      setDestGeoSuggestions([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      const res = await searchOnlinePlaces(trimmed, controller.signal);
+      if (!controller.signal.aborted) {
+        setDestGeoSuggestions(res);
+      }
+    }, 260);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [destInput, showDestDropdown, selectedDest, destEndpoint]);
 
   // 3. Manage Routing Worker lifecycle (lazy on installed, terminate on unmount)
   useEffect(() => {
@@ -249,6 +378,8 @@ export function TripPlanner({
     resetRoutes();
     setSelectedOrigin(null);
     setSelectedDest(null);
+    setOriginEndpoint(null);
+    setDestEndpoint(null);
     setOriginInput('');
     setDestInput('');
 
@@ -392,28 +523,136 @@ export function TripPlanner({
   const resetRoutes = () => {
     setFastestSegments(null);
     setFewestTransfersSegments(null);
+    setMultimodalItineraries([]);
+    setSelectedItineraryId(null);
     setRouteError(null);
     setHasQueried(false);
     setSelectedLeg(null);
+    setSelectedStreetLeg(null);
+    onStreetLegsChange?.([]);
     onFocusedRouteIdChange?.(null);
     onSelectLeg?.(null);
   };
 
+  useEffect(() => {
+    if (!pickedMapPoint) return;
+    const label = `Map Pin (${pickedMapPoint.lat.toFixed(4)}, ${pickedMapPoint.lng.toFixed(4)})`;
+    const ep: RouteEndpoint = {
+      kind: 'pin',
+      label,
+      lat: pickedMapPoint.lat,
+      lng: pickedMapPoint.lng,
+    };
+    if (pickedMapPoint.target === 'origin') {
+      setSelectedOrigin(null);
+      setOriginEndpoint(ep);
+      setOriginInput(label);
+      setShowOriginDropdown(false);
+    } else {
+      setSelectedDest(null);
+      setDestEndpoint(ep);
+      setDestInput(label);
+      setShowDestDropdown(false);
+    }
+    resetRoutes();
+  }, [pickedMapPoint]);
+
+  const handleUseMyLocation = (target: 'origin' | 'dest') => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGeoStatusMessage('Location services unavailable in this browser.');
+      return;
+    }
+    setGeoStatusMessage('Locating...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGeoStatusMessage(null);
+        const ep: RouteEndpoint = {
+          kind: 'gps',
+          label: 'My Location',
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+        };
+        if (target === 'origin') {
+          setSelectedOrigin(null);
+          setOriginEndpoint(ep);
+          setOriginInput('My Location');
+          setShowOriginDropdown(false);
+        } else {
+          setSelectedDest(null);
+          setDestEndpoint(ep);
+          setDestInput('My Location');
+          setShowDestDropdown(false);
+        }
+        resetRoutes();
+      },
+      (err) => {
+        setGeoStatusMessage(
+          err.code === 1
+            ? 'Location permission denied. Pick a station or drop a map pin.'
+            : 'Unable to determine current location.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 }
+    );
+  };
+
   const handleSelectLeg = (leg: TransitLegDisplay) => {
+    setSelectedStreetLeg(null);
     setSelectedLeg(leg);
     const routeIdStr = leg.routeId ? String(leg.routeId) : null;
     onFocusedRouteIdChange?.(routeIdStr);
     onSelectLeg?.(leg);
   };
 
-  const handleBackFromLegDetail = () => {
+  const handleSelectStreetLeg = (leg: StreetLegSpec) => {
     setSelectedLeg(null);
+    setSelectedStreetLeg(leg);
     onFocusedRouteIdChange?.(null);
     onSelectLeg?.(null);
   };
 
+  const handleBackFromLegDetail = () => {
+    setSelectedLeg(null);
+    setSelectedStreetLeg(null);
+    onFocusedRouteIdChange?.(null);
+    onSelectLeg?.(null);
+  };
+
+  const handleSelectGeocodeOrigin = (place: PlaceGeocodeItem) => {
+    setSelectedOrigin(null);
+    setOriginEndpoint({
+      kind: 'geocode',
+      label: place.name,
+      lat: place.lat,
+      lng: place.lng,
+    });
+    setOriginInput(place.name);
+    setShowOriginDropdown(false);
+    resetRoutes();
+  };
+
+  const handleSelectGeocodeDest = (place: PlaceGeocodeItem) => {
+    setSelectedDest(null);
+    setDestEndpoint({
+      kind: 'geocode',
+      label: place.name,
+      lat: place.lat,
+      lng: place.lng,
+    });
+    setDestInput(place.name);
+    setShowDestDropdown(false);
+    resetRoutes();
+  };
+
   const handleSelectOrigin = (stop: StopItem) => {
     setSelectedOrigin(stop);
+    setOriginEndpoint({
+      kind: 'stop',
+      label: stop.name,
+      lat: stop.lat,
+      lng: stop.lon,
+      stopId: stop.id,
+    });
     setOriginInput(stop.name);
     setShowOriginDropdown(false);
     resetRoutes();
@@ -421,6 +660,13 @@ export function TripPlanner({
 
   const handleSelectDest = (stop: StopItem) => {
     setSelectedDest(stop);
+    setDestEndpoint({
+      kind: 'stop',
+      label: stop.name,
+      lat: stop.lat,
+      lng: stop.lon,
+      stopId: stop.id,
+    });
     setDestInput(stop.name);
     setShowDestDropdown(false);
     resetRoutes();
@@ -428,10 +674,13 @@ export function TripPlanner({
 
   const handleSwapStops = () => {
     const tempStop = selectedOrigin;
+    const tempEndpoint = originEndpoint;
     const tempInput = originInput;
     setSelectedOrigin(selectedDest);
+    setOriginEndpoint(destEndpoint);
     setOriginInput(destInput);
     setSelectedDest(tempStop);
+    setDestEndpoint(tempEndpoint);
     setDestInput(tempInput);
     resetRoutes();
   };
@@ -441,10 +690,24 @@ export function TripPlanner({
     const d = stops.find((s) => s.name.toLowerCase().includes(dstName.toLowerCase()));
     if (o) {
       setSelectedOrigin(o);
+      setOriginEndpoint({
+        kind: 'stop',
+        label: o.name,
+        lat: o.lat,
+        lng: o.lon,
+        stopId: o.id,
+      });
       setOriginInput(o.name);
     }
     if (d) {
       setSelectedDest(d);
+      setDestEndpoint({
+        kind: 'stop',
+        label: d.name,
+        lat: d.lat,
+        lng: d.lon,
+        stopId: d.id,
+      });
       setDestInput(d.name);
     }
     resetRoutes();
@@ -475,13 +738,42 @@ export function TripPlanner({
     };
   }, [isRouting]);
 
-  const handleRoute = async (modeOverride?: 'now' | 'depart_at', timeOverride?: string) => {
-    if (!worker || !selectedOrigin || !selectedDest || engineStatus !== 'ready') {
+  const activeOriginEndpoint: RouteEndpoint | null =
+    originEndpoint ??
+    (selectedOrigin
+      ? {
+          kind: 'stop',
+          label: selectedOrigin.name,
+          lat: selectedOrigin.lat,
+          lng: selectedOrigin.lon,
+          stopId: selectedOrigin.id,
+        }
+      : null);
+
+  const activeDestEndpoint: RouteEndpoint | null =
+    destEndpoint ??
+    (selectedDest
+      ? {
+          kind: 'stop',
+          label: selectedDest.name,
+          lat: selectedDest.lat,
+          lng: selectedDest.lon,
+          stopId: selectedDest.id,
+        }
+      : null);
+
+  const handleRoute = async (
+    modeOverride?: 'now' | 'depart_at',
+    timeOverride?: string,
+    avoidStairsOverride?: boolean
+  ) => {
+    if (!worker || !activeOriginEndpoint || !activeDestEndpoint || engineStatus !== 'ready') {
       return;
     }
 
     const mode = modeOverride ?? departureMode;
     const time = timeOverride ?? departureTime;
+    const stepFree = avoidStairsOverride ?? avoidStairs;
 
     if (isRoutingRef.current) {
       pendingRouteRef.current = { mode, time };
@@ -492,10 +784,13 @@ export function TripPlanner({
     setIsRouting(true);
     setFastestSegments(null);
     setFewestTransfersSegments(null);
+    setMultimodalItineraries([]);
+    setSelectedItineraryId(null);
     setRouteError(null);
     setHasQueried(true);
+    onStreetLegsChange?.([]);
 
-    const watchdog = new RoutingQueryWatchdog(8_000, (reason) => {
+    const watchdog = new RoutingQueryWatchdog(12_000, (reason) => {
       setIsRouting(false);
       isRoutingRef.current = false;
       setRouteError(reason);
@@ -506,17 +801,29 @@ export function TripPlanner({
     const depSec = computeDepartureSeconds(mode, time);
 
     try {
-      const { fastest, fewestTransfers } = await executeDualProfileRouting(
+      const mmResult = await planMultimodalRoutes({
         worker,
-        selectedOrigin.id,
-        selectedDest.id,
-        depSec
-      );
+        origin: activeOriginEndpoint,
+        destination: activeDestEndpoint,
+        departureTimestamp: depSec,
+        stops,
+        stopsMap,
+        patternsMap: patterns,
+        reliabilitySummary,
+        bikeDocks,
+        outages,
+        avoidStairs: stepFree,
+        activeSortProfile: activeProfile,
+      });
 
-      setFastestSegments(fastest);
-      setFewestTransfersSegments(fewestTransfers);
+      setFastestSegments(mmResult.fastestSegments);
+      setFewestTransfersSegments(mmResult.fewestTransfersSegments);
+      setMultimodalItineraries(mmResult.itineraries);
+      const firstId = mmResult.itineraries[0]?.id ?? null;
+      setSelectedItineraryId(firstId);
+      onStreetLegsChange?.(collectActiveStreetLegs(mmResult.itineraries[0]));
       setRouteError(null);
-      if (fastest.length > 0 || fewestTransfers.length > 0) {
+      if (mmResult.itineraries.length > 0) {
         onRoutesFound?.();
       }
     } catch (err: any) {
@@ -538,6 +845,53 @@ export function TripPlanner({
   const rankedCards = useMemo(() => {
     return buildRankedItineraries(fastestSegments, fewestTransfersSegments, activeProfile);
   }, [fastestSegments, fewestTransfersSegments, activeProfile]);
+
+  const { itineraries: hydratedItineraries, hydrationStatus } = useRouteHydration(
+    multimodalItineraries,
+    {
+      enabled: hasQueried && !isRouting && multimodalItineraries.length > 0,
+      onMissedTransitBoard: async (itinerary, requiredReadyTimestamp) => {
+        if (!worker || itinerary.segments.length === 0) return null;
+        const firstBoard = itinerary.segments[0].board_stop_id;
+        const lastExit = itinerary.segments[itinerary.segments.length - 1].exit_stop_id;
+        try {
+          const { fastest } = await executeDualProfileRouting(
+            worker,
+            firstBoard,
+            lastExit,
+            requiredReadyTimestamp,
+            {
+              baseFlags: avoidStairs
+                ? ROUTING_FLAG_WHEELCHAIR_ACCESSIBLE
+                : ROUTING_FLAG_NONE,
+            }
+          );
+          if (!fastest || fastest.length === 0) return null;
+          const oldDep = itinerary.segments[0].departure_time;
+          const newDep = fastest[0].departure_time;
+          return {
+            ...itinerary,
+            segments: fastest,
+            resnappedNote:
+              newDep > oldDep
+                ? 'Adjusted transit departure after street-accurate walk timing.'
+                : itinerary.resnappedNote,
+          };
+        } catch {
+          return null;
+        }
+      },
+    }
+  );
+
+  // Sync active itinerary street lines smoothly to MapLibre on Phase 2 swap (no camera reset)
+  useEffect(() => {
+    if (hydratedItineraries.length === 0) return;
+    const active =
+      hydratedItineraries.find((it) => it.id === selectedItineraryId) ??
+      hydratedItineraries[0];
+    onStreetLegsChange?.(collectActiveStreetLegs(active));
+  }, [hydratedItineraries, selectedItineraryId]);
 
 
   return (
@@ -601,6 +955,10 @@ export function TripPlanner({
                 setShowOriginDropdown(true);
                 if (selectedOrigin && val !== selectedOrigin.name) {
                   setSelectedOrigin(null);
+                  setOriginEndpoint(null);
+                  resetRoutes();
+                } else if (originEndpoint && val !== originEndpoint.label) {
+                  setOriginEndpoint(null);
                   resetRoutes();
                 }
               }}
@@ -613,6 +971,7 @@ export function TripPlanner({
                 onClick={() => {
                   setOriginInput('');
                   setSelectedOrigin(null);
+                  setOriginEndpoint(null);
                   resetRoutes();
                 }}
                 aria-label="Clear origin"
@@ -622,23 +981,62 @@ export function TripPlanner({
             )}
           </div>
 
-          {showOriginDropdown && originSuggestions.length > 0 && (
-            <div class="stop-autocomplete-dropdown" role="listbox">
-              {originSuggestions.map((stop) => (
-                <button
-                  key={stop.id}
-                  type="button"
-                  class="stop-suggestion-item"
-                  role="option"
-                  aria-selected={selectedOrigin?.id === stop.id}
-                  onClick={() => handleSelectOrigin(stop)}
-                >
-                  <span class="stop-suggestion-name">{stop.name}</span>
-                  <span class="stop-suggestion-type">Station</span>
-                </button>
-              ))}
-            </div>
+          <div class="endpoint-quick-actions">
+            <button
+              type="button"
+              class={`endpoint-action-chip ${originEndpoint?.kind === 'gps' ? 'endpoint-action-chip-active' : ''}`}
+              onClick={() => handleUseMyLocation('origin')}
+            >
+              📍 My Location
+            </button>
+            {onRequestMapPick && (
+              <button
+                type="button"
+                class={`endpoint-action-chip ${pinPickTarget === 'origin' ? 'endpoint-action-chip-active' : ''}`}
+                onClick={() => onRequestMapPick(pinPickTarget === 'origin' ? null : 'origin')}
+              >
+                {pinPickTarget === 'origin' ? 'Tap map...' : '📌 Pick on map'}
+              </button>
+            )}
+          </div>
+          {geoStatusMessage && (
+            <div class="street-advisory-note">{geoStatusMessage}</div>
           )}
+
+          {showOriginDropdown &&
+            (originSuggestions.length > 0 || originGeoSuggestions.length > 0) && (
+              <div class="stop-autocomplete-dropdown" role="listbox">
+                {originSuggestions.map((stop) => (
+                  <button
+                    key={stop.id}
+                    type="button"
+                    class="stop-suggestion-item"
+                    role="option"
+                    aria-selected={selectedOrigin?.id === stop.id}
+                    onClick={() => handleSelectOrigin(stop)}
+                  >
+                    <span class="stop-suggestion-name">{stop.name}</span>
+                    <span class="stop-suggestion-type">Station</span>
+                  </button>
+                ))}
+                {originGeoSuggestions.map((place) => (
+                  <button
+                    key={place.id}
+                    type="button"
+                    class="stop-suggestion-item"
+                    role="option"
+                    aria-selected={false}
+                    onClick={() => handleSelectGeocodeOrigin(place)}
+                  >
+                    <span class="stop-suggestion-name">
+                      {place.name}
+                      {place.subtitle ? ` · ${place.subtitle}` : ''}
+                    </span>
+                    <span class="stop-suggestion-type">Place</span>
+                  </button>
+                ))}
+              </div>
+            )}
         </div>
 
         {/* Swap Button */}
@@ -673,6 +1071,10 @@ export function TripPlanner({
                 setShowDestDropdown(true);
                 if (selectedDest && val !== selectedDest.name) {
                   setSelectedDest(null);
+                  setDestEndpoint(null);
+                  resetRoutes();
+                } else if (destEndpoint && val !== destEndpoint.label) {
+                  setDestEndpoint(null);
                   resetRoutes();
                 }
               }}
@@ -685,6 +1087,7 @@ export function TripPlanner({
                 onClick={() => {
                   setDestInput('');
                   setSelectedDest(null);
+                  setDestEndpoint(null);
                   resetRoutes();
                 }}
                 aria-label="Clear destination"
@@ -694,23 +1097,52 @@ export function TripPlanner({
             )}
           </div>
 
-          {showDestDropdown && destSuggestions.length > 0 && (
-            <div class="stop-autocomplete-dropdown" role="listbox">
-              {destSuggestions.map((stop) => (
-                <button
-                  key={stop.id}
-                  type="button"
-                  class="stop-suggestion-item"
-                  role="option"
-                  aria-selected={selectedDest?.id === stop.id}
-                  onClick={() => handleSelectDest(stop)}
-                >
-                  <span class="stop-suggestion-name">{stop.name}</span>
-                  <span class="stop-suggestion-type">Station</span>
-                </button>
-              ))}
-            </div>
-          )}
+          <div class="endpoint-quick-actions">
+            {onRequestMapPick && (
+              <button
+                type="button"
+                class={`endpoint-action-chip ${pinPickTarget === 'dest' ? 'endpoint-action-chip-active' : ''}`}
+                onClick={() => onRequestMapPick(pinPickTarget === 'dest' ? null : 'dest')}
+              >
+                {pinPickTarget === 'dest' ? 'Tap map...' : '📌 Pick on map'}
+              </button>
+            )}
+          </div>
+
+          {showDestDropdown &&
+            (destSuggestions.length > 0 || destGeoSuggestions.length > 0) && (
+              <div class="stop-autocomplete-dropdown" role="listbox">
+                {destSuggestions.map((stop) => (
+                  <button
+                    key={stop.id}
+                    type="button"
+                    class="stop-suggestion-item"
+                    role="option"
+                    aria-selected={selectedDest?.id === stop.id}
+                    onClick={() => handleSelectDest(stop)}
+                  >
+                    <span class="stop-suggestion-name">{stop.name}</span>
+                    <span class="stop-suggestion-type">Station</span>
+                  </button>
+                ))}
+                {destGeoSuggestions.map((place) => (
+                  <button
+                    key={place.id}
+                    type="button"
+                    class="stop-suggestion-item"
+                    role="option"
+                    aria-selected={false}
+                    onClick={() => handleSelectGeocodeDest(place)}
+                  >
+                    <span class="stop-suggestion-name">
+                      {place.name}
+                      {place.subtitle ? ` · ${place.subtitle}` : ''}
+                    </span>
+                    <span class="stop-suggestion-type">Place</span>
+                  </button>
+                ))}
+              </div>
+            )}
         </div>
 
         {/* Departure Timing & Query Modes (Leave now / Depart at - §12.3) */}
@@ -770,7 +1202,21 @@ export function TripPlanner({
           </div>
 
           <div class="quick-presets-group">
-            <span class="quick-preset-label">Quick route:</span>
+            <button
+              type="button"
+              class="step-free-toggle-btn"
+              aria-pressed={avoidStairs}
+              onClick={() => {
+                const next = !avoidStairs;
+                setAvoidStairs(next);
+                if (activeOriginEndpoint && activeDestEndpoint && hasQueried) {
+                  void handleRoute(departureMode, departureTime, next);
+                }
+              }}
+            >
+              <span>♿</span>
+              <span>Avoid Stairs</span>
+            </button>
             <button
               type="button"
               class="quick-preset-btn"
@@ -786,9 +1232,11 @@ export function TripPlanner({
           type="button"
           class="installer-primary-btn trip-route-btn"
           disabled={
-            !selectedOrigin ||
-            !selectedDest ||
-            selectedOrigin.id === selectedDest.id ||
+            !activeOriginEndpoint ||
+            !activeDestEndpoint ||
+            (activeOriginEndpoint.kind === 'stop' &&
+              activeDestEndpoint.kind === 'stop' &&
+              activeOriginEndpoint.stopId === activeDestEndpoint.stopId) ||
             engineStatus !== 'ready' ||
             isRouting
           }
@@ -810,27 +1258,52 @@ export function TripPlanner({
         </button>
       </div>
 
-      {/* Screen 4B Route Comparison & Profile Cards OR Leg Detail View (Wave T2) */}
-      {selectedLeg ? (
+      {/* Screen 4B Route Comparison & Profile Cards OR Leg Detail View (Wave T2 + Street Steps) */}
+      {selectedLeg || selectedStreetLeg ? (
         <LegDetailView
           leg={selectedLeg}
+          streetLeg={selectedStreetLeg}
           routesMap={routesMap}
           stopsMap={stopsMap}
+          outages={outages}
           onBack={handleBackFromLegDetail}
         />
       ) : (
-        <RouteComparisonView
-          rankedCards={rankedCards}
-          activeProfile={activeProfile}
-          onSelectProfile={setActiveProfile}
-          stopsMap={stopsMap}
-          routesMap={routesMap}
-          isRouting={isRouting}
-          routeError={routeError}
-          hasQueried={hasQueried}
-          patternsMap={patterns}
-          onSelectLeg={handleSelectLeg}
-        />
+        <>
+          {hydrationStatus === 'hydrating' && hydratedItineraries.length > 0 && (
+            <div class="street-leg-inline-meta" style={{ padding: '4px 0' }}>
+              Refining street-level walking & bike geometry...
+            </div>
+          )}
+          <RouteComparisonView
+            rankedCards={rankedCards}
+            multimodalItineraries={hydratedItineraries}
+            selectedItineraryId={selectedItineraryId}
+            onSelectItinerary={(it) => {
+              setSelectedItineraryId(it.id);
+              onStreetLegsChange?.(collectActiveStreetLegs(it));
+            }}
+            activeProfile={activeProfile}
+            onSelectProfile={(prof) => {
+              setActiveProfile(prof);
+              const match = hydratedItineraries.find(
+                (it) => it.profile === prof || it.profiles.includes(prof)
+              );
+              if (match) {
+                setSelectedItineraryId(match.id);
+                onStreetLegsChange?.(collectActiveStreetLegs(match));
+              }
+            }}
+            stopsMap={stopsMap}
+            routesMap={routesMap}
+            isRouting={isRouting}
+            routeError={routeError}
+            hasQueried={hasQueried}
+            patternsMap={patterns}
+            onSelectLeg={handleSelectLeg}
+            onSelectStreetLeg={handleSelectStreetLeg}
+          />
+        </>
       )}
     </div>
   );

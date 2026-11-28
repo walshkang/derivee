@@ -9,6 +9,9 @@ import {
   TRANSIT_LINES_LAYER_ID,
   TRANSIT_STATIONS_SOURCE_ID,
   TRANSIT_STATIONS_LAYER_ID,
+  STREET_LEGS_SOURCE_ID,
+  STREET_LEGS_DASHED_LAYER_ID,
+  STREET_LEGS_SOLID_LAYER_ID,
   buildStationGeoJSON,
   getTransitLinesCasingLayerConfig,
   getTransitLinesLayerConfig,
@@ -16,8 +19,10 @@ import {
   escapeHtml,
   highlightRouteOnMap,
   clipRouteShapeToStops,
+  updateStreetLegsOnMap,
 } from '../utils/transitOverlays';
 import type { TransitLegDisplay } from '../utils/itineraryDisplay';
+import type { StreetLegSpec } from '../types/streetRouting';
 
 export interface JourneyHighlightState {
   focusedRouteId: string;
@@ -33,8 +38,10 @@ interface TransitOverlaysProps {
   slug?: string;
   isPackInstalled?: boolean;
   onSelectStation?: (station: { id: number; name: string }) => void;
+  onPickMapPoint?: (point: { lat: number; lng: number }) => void;
   focusedRouteId?: string | null;
   journeyHighlight?: JourneyHighlightState | null;
+  activeStreetLegs?: StreetLegSpec[];
 }
 
 export function TransitOverlays({
@@ -42,8 +49,10 @@ export function TransitOverlays({
   slug = 'nyc',
   isPackInstalled,
   onSelectStation,
+  onPickMapPoint,
   focusedRouteId = null,
   journeyHighlight = null,
+  activeStreetLegs = [],
 }: TransitOverlaysProps) {
   const [transitState, setTransitState] = useState<UIState>('ready');
   const [selectedStation, setSelectedStation] = useState<{ id: number; name: string } | null>(null);
@@ -185,13 +194,40 @@ export function TransitOverlays({
         if (clickHandler) map.off('click', TRANSIT_STATIONS_LAYER_ID, clickHandler);
         if (enterHandler) map.off('mouseenter', TRANSIT_STATIONS_LAYER_ID, enterHandler);
         if (leaveHandler) map.off('mouseleave', TRANSIT_STATIONS_LAYER_ID, leaveHandler);
+        if (map.getLayer(STREET_LEGS_SOLID_LAYER_ID)) map.removeLayer(STREET_LEGS_SOLID_LAYER_ID);
+        if (map.getLayer(STREET_LEGS_DASHED_LAYER_ID)) map.removeLayer(STREET_LEGS_DASHED_LAYER_ID);
+        if (map.getSource(STREET_LEGS_SOURCE_ID)) map.removeSource(STREET_LEGS_SOURCE_ID);
         if (map.getLayer(TRANSIT_STATIONS_LAYER_ID)) map.removeLayer(TRANSIT_STATIONS_LAYER_ID);
         if (map.getLayer(TRANSIT_LINES_LAYER_ID)) map.removeLayer(TRANSIT_LINES_LAYER_ID);
+        if (map.getLayer(TRANSIT_LINES_CASING_LAYER_ID)) map.removeLayer(TRANSIT_LINES_CASING_LAYER_ID);
         if (map.getSource(TRANSIT_STATIONS_SOURCE_ID)) map.removeSource(TRANSIT_STATIONS_SOURCE_ID);
         if (map.getSource(TRANSIT_LINES_SOURCE_ID)) map.removeSource(TRANSIT_LINES_SOURCE_ID);
       }
     };
   }, [map, slug, isPackInstalled, onSelectStation]);
+
+  useEffect(() => {
+    if (!map || !onPickMapPoint) return;
+    const handleMapClick = (e: MapMouseEvent) => {
+      const features = map.getLayer(TRANSIT_STATIONS_LAYER_ID)
+        ? map.queryRenderedFeatures(e.point, { layers: [TRANSIT_STATIONS_LAYER_ID] })
+        : [];
+      if (features.length > 0) return;
+      onPickMapPoint({
+        lat: Number(e.lngLat.lat.toFixed(6)),
+        lng: Number(e.lngLat.lng.toFixed(6)),
+      });
+    };
+    map.on('click', handleMapClick);
+    return () => {
+      map.off('click', handleMapClick);
+    };
+  }, [map, onPickMapPoint]);
+
+  useEffect(() => {
+    if (!map || transitState !== 'ready') return;
+    updateStreetLegsOnMap(map, activeStreetLegs);
+  }, [map, transitState, activeStreetLegs]);
 
   useEffect(() => {
     if (!map || transitState !== 'ready') return;

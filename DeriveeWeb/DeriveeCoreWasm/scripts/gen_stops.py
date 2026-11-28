@@ -23,13 +23,16 @@ def main():
         os.path.join(repo_root, 'transit.sqlite'),
     ]
     
-    db_path = next((p for p in db_candidates if p and os.path.exists(p)), None)
-    if not db_path:
-        print("ERROR: transit.sqlite not found in candidates:", db_candidates, file=sys.stderr)
-        sys.exit(1)
-
     out_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(repo_root, 'DeriveeWeb/public/data/stops.json')
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
+
+    db_path = next((p for p in db_candidates if p and os.path.exists(p) and os.path.getsize(p) > 0), None)
+    if not db_path:
+        if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
+            print(f"[gen_stops] Valid transit.sqlite not found; preserving pre-built {out_path}")
+            sys.exit(0)
+        print("ERROR: transit.sqlite not found in candidates:", db_candidates, file=sys.stderr)
+        sys.exit(1)
 
     print(f"[gen_stops] Reading stops from {db_path}...")
     conn = sqlite3.connect(db_path)

@@ -13,6 +13,8 @@
 
 import { useState, useEffect } from 'preact/hooks';
 import type { RouteItem, StopItem } from '../types/routing.ts';
+import type { EquipmentOutage, StreetLegSpec } from '../types/streetRouting.ts';
+import { findOutagesForStop } from '../routing/accessibility.ts';
 import {
   type TransitLegDisplay,
   type LiveArrivalMatch,
@@ -23,9 +25,11 @@ import { formatClockTime } from '../utils/routeComparison.ts';
 import { getRouteBadge } from '../utils/routeBadge.ts';
 
 export interface LegDetailViewProps {
-  leg: TransitLegDisplay;
+  leg?: TransitLegDisplay | null;
+  streetLeg?: StreetLegSpec | null;
   routesMap?: Map<string, RouteItem>;
   stopsMap?: Map<number, StopItem>;
+  outages?: EquipmentOutage[];
   onBack: () => void;
   isLoading?: boolean;
   error?: string | null;
@@ -34,15 +38,18 @@ export interface LegDetailViewProps {
 
 export function LegDetailView({
   leg,
+  streetLeg,
   routesMap,
   stopsMap,
+  outages = [],
   onBack,
   isLoading = false,
   error = null,
   onRetry,
 }: LegDetailViewProps) {
   const [liveArrival, setLiveArrival] = useState<LiveArrivalMatch | null>(null);
-  const routeBadge = getRouteBadge(leg.routeId, routesMap);
+  const [showSteps, setShowSteps] = useState<boolean>(false);
+  const routeBadge = leg ? getRouteBadge(leg.routeId, routesMap) : null;
   const routeColor = routeBadge?.backgroundColor || '#38bdf8';
 
   // Live Times Probe (Stretch Goal - M7a /api/realtime/arrivals)
@@ -50,7 +57,7 @@ export function LegDetailView({
   useEffect(() => {
     let isCancelled = false;
 
-    if (leg.boardStopId == null) return;
+    if (!leg || leg.boardStopId == null) return;
 
     const probeLiveTimes = async () => {
       const gtfsId = stopsMap?.get(leg.boardStopId)?.gtfs_id;
@@ -99,7 +106,119 @@ export function LegDetailView({
     return () => {
       isCancelled = true;
     };
-  }, [leg.boardStopId, leg.routeId, routeBadge?.label]);
+  }, [leg?.boardStopId, leg?.routeId, routeBadge?.label]);
+
+  // Street / Citi Bike Mode with Compact Expandable Steps Accordion (Wave M-S2)
+  if (streetLeg) {
+    const durMin = Math.max(1, Math.round(streetLeg.durationSeconds / 60));
+    const modeTitle =
+      streetLeg.mode === 'ebike'
+        ? 'Citi Bike E-Bike'
+        : streetLeg.mode === 'bike'
+          ? 'Citi Bike'
+          : 'Walk';
+    const providerLabel =
+      streetLeg.hydrationStatus === 'snapped' ? 'Street-snapped' : 'Offline NYC Grid';
+
+    return (
+      <div class="leg-detail-container" role="region" aria-label="Street leg details">
+        <div class="leg-detail-header">
+          <button
+            type="button"
+            class="leg-detail-back-btn"
+            onClick={onBack}
+            aria-label="Back to routes"
+          >
+            <span class="back-arrow" aria-hidden="true">←</span>
+            <span>Back to routes</span>
+          </button>
+
+          <div class="leg-detail-title-row">
+            <span class="profile-badge badge-multimodal">{modeTitle}</span>
+            <h3 class="leg-detail-headsign">To {streetLeg.toName}</h3>
+          </div>
+
+          <div class="leg-detail-glance">
+            <span class="glance-duration">{durMin} min</span>
+            <span class="glance-dot">•</span>
+            <span>{streetLeg.distanceMeters} m</span>
+            <span class="glance-dot">•</span>
+            <span class="glance-time-range">
+              {formatClockTime(streetLeg.departureTime)} – {formatClockTime(streetLeg.arrivalTime)}
+            </span>
+            <span class="glance-dot">•</span>
+            <span class={`time-source-badge ${streetLeg.hydrationStatus === 'snapped' ? 'badge-live' : 'badge-scheduled'}`}>
+              {providerLabel}
+            </span>
+          </div>
+
+          {streetLeg.pickupDock && streetLeg.dropoffDock && (
+            <div class="leg-detail-glance" style={{ marginTop: '6px' }}>
+              <span>
+                Pickup {streetLeg.pickupDock.name}: {streetLeg.pickupDock.bikes} classic · {streetLeg.pickupDock.ebikes} e-bike
+              </span>
+              <span class="glance-dot">•</span>
+              <span>
+                Dropoff {streetLeg.dropoffDock.name}: {streetLeg.dropoffDock.docks} docks
+              </span>
+              {streetLeg.estimatedCostUsd !== undefined && (
+                <>
+                  <span class="glance-dot">•</span>
+                  <span>
+                    {streetLeg.estimatedCostUsd === 0
+                      ? '$0 member'
+                      : `~$${streetLeg.estimatedCostUsd.toFixed(2)} member`}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          {streetLeg.advisory && (
+            <div class="resnapped-note-banner">{streetLeg.advisory}</div>
+          )}
+        </div>
+
+        <div class="street-steps-accordion">
+          <button
+            type="button"
+            class="street-steps-toggle"
+            aria-expanded={showSteps}
+            onClick={() => setShowSteps((prev) => !prev)}
+          >
+            <span>Turn-by-Turn Steps ({streetLeg.steps.length})</span>
+            <span>{showSteps ? '▲' : '▼'}</span>
+          </button>
+
+          {showSteps && (
+            <div class="street-steps-list" role="list" aria-label="Turn-by-turn street steps">
+              {streetLeg.steps.length === 0 ? (
+                <div class="street-step-row">
+                  <span>Continue {streetLeg.distanceMeters} m directly to {streetLeg.toName}</span>
+                </div>
+              ) : (
+                streetLeg.steps.map((step, idx) => (
+                  <div key={idx} class="street-step-row" role="listitem">
+                    <span>
+                      {idx + 1}. {step.instruction}
+                      {step.streetName && !step.instruction.includes(step.streetName)
+                        ? ` (${step.streetName})`
+                        : ''}
+                    </span>
+                    <span class="street-step-dist">{step.distanceMeters} m</span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (!leg) {
+    return null;
+  }
 
   const headsignTitle = formatHeadsign(leg.headsign, leg.exitStopName);
   const stops = leg.stops ?? [];
@@ -236,6 +355,27 @@ export function LegDetailView({
             </>
           )}
         </div>
+
+        {(() => {
+          const stationOutages = [
+            ...findOutagesForStop(leg.boardStopId, leg.boardStopName, outages),
+            ...findOutagesForStop(leg.exitStopId, leg.exitStopName, outages),
+          ];
+          const unique = Array.from(
+            new Map(stationOutages.map((o) => [o.equipmentId, o])).values()
+          );
+          if (unique.length === 0) return null;
+          return (
+            <div class="accessibility-outage-banner" role="note">
+              {unique.slice(0, 2).map((o) => (
+                <div key={o.equipmentId}>
+                  ⚠ Elevator outage at {o.stationName}: {o.serving}
+                  {o.estimatedReturn ? ` (est. ${o.estimatedReturn})` : ''}
+                </div>
+              ))}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Stop Ladder or Graceful Empty State */}

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "tsx --test test/gtfs.test.ts"
+    "test": "tsx --test test/*.test.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250224.0",

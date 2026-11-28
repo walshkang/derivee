@@ -17,6 +17,7 @@ import type {
   RankedItinerary,
   RoutePatternEntry,
 } from '../types/routing';
+import type { MultimodalItinerary, StreetLegSpec } from '../types/streetRouting';
 import {
   describeItinerary,
   countTransfers,
@@ -32,6 +33,9 @@ import { getRouteBadge } from '../utils/routeBadge';
 
 interface RouteComparisonViewProps {
   rankedCards: RankedItinerary[];
+  multimodalItineraries?: MultimodalItinerary[];
+  selectedItineraryId?: string | null;
+  onSelectItinerary?: (itinerary: MultimodalItinerary) => void;
   activeProfile: RoutingProfile;
   onSelectProfile: (profile: RoutingProfile) => void;
   stopsMap: Map<number, StopItem>;
@@ -41,10 +45,14 @@ interface RouteComparisonViewProps {
   hasQueried: boolean;
   patternsMap?: RoutePatternEntry[] | null;
   onSelectLeg?: (leg: TransitLegDisplay) => void;
+  onSelectStreetLeg?: (leg: StreetLegSpec) => void;
 }
 
 export function RouteComparisonView({
   rankedCards,
+  multimodalItineraries,
+  selectedItineraryId,
+  onSelectItinerary,
   activeProfile,
   onSelectProfile,
   stopsMap,
@@ -54,11 +62,17 @@ export function RouteComparisonView({
   hasQueried,
   patternsMap,
   onSelectLeg,
+  onSelectStreetLeg,
 }: RouteComparisonViewProps) {
+  const effectiveCards: RankedItinerary[] =
+    multimodalItineraries && multimodalItineraries.length > 0
+      ? multimodalItineraries
+      : rankedCards;
+
   const uiState = getRouteComparisonUIState({
     isRouting,
     routeError,
-    rankedCards,
+    rankedCards: effectiveCards,
     hasQueried,
   });
 
@@ -158,38 +172,137 @@ export function RouteComparisonView({
 
       {/* 2. Ranked Itinerary Cards (design.md §12.3) */}
       <div class="itinerary-results-container">
-        {rankedCards.map((card, idx) => {
-          const isSelected = card.profile === activeProfile || card.isDeduped;
-          const legModels = describeItinerary(card.segments, stopsMap, patternsMap ?? undefined);
-          const transferCount = countTransfers(card.segments, stopsMap);
+        {effectiveCards.map((card, idx) => {
+          const mm = 'hydrationState' in card ? (card as MultimodalItinerary) : null;
+          const isSelected = selectedItineraryId
+            ? card.id === selectedItineraryId
+            : card.profile === activeProfile || card.isDeduped || idx === 0;
+          const legModels =
+            card.segments.length > 0
+              ? describeItinerary(card.segments, stopsMap, patternsMap ?? undefined)
+              : [];
+          const transferCount =
+            card.segments.length > 0 ? countTransfers(card.segments, stopsMap) : 0;
+
+          const renderStreetRow = (street: StreetLegSpec, labelPrefix: string) => {
+            const durMin = Math.max(1, Math.round(street.durationSeconds / 60));
+            const icon =
+              street.mode === 'ebike' ? '⚡🚲' : street.mode === 'bike' ? '🚲' : '🚶';
+            const modeLabel =
+              street.mode === 'ebike'
+                ? 'Citi Bike E-Bike'
+                : street.mode === 'bike'
+                  ? 'Citi Bike'
+                  : labelPrefix;
+            const clickable = Boolean(onSelectStreetLeg);
+            return (
+              <div
+                key={street.id}
+                class={`itinerary-compact-row itinerary-walk-access ${
+                  clickable ? 'itinerary-leg-card-tappable' : ''
+                }`}
+                role={clickable ? 'button' : undefined}
+                tabIndex={clickable ? 0 : undefined}
+                onClick={
+                  clickable
+                    ? (e) => {
+                        e.stopPropagation();
+                        onSelectStreetLeg?.(street);
+                      }
+                    : undefined
+                }
+              >
+                <span
+                  class="compact-marker"
+                  style={{
+                    borderColor:
+                      street.mode === 'walk'
+                        ? '#FFB300'
+                        : street.mode === 'ebike'
+                          ? '#0891b2'
+                          : '#10b981',
+                  }}
+                />
+                <span class="itinerary-compact-text">
+                  <span class="street-leg-inline-title">
+                    {icon} {modeLabel} to {street.toName}
+                  </span>
+                  <span class="street-leg-inline-meta">
+                    {' '}
+                    ({street.distanceMeters} m
+                    {street.estimatedCostUsd !== undefined && street.mode !== 'walk'
+                      ? street.estimatedCostUsd === 0
+                        ? ' • $0 member'
+                        : ` • ~$${street.estimatedCostUsd.toFixed(2)}`
+                      : ''}
+                    )
+                  </span>
+                  {street.hydrationStatus === 'snapped' && (
+                    <span class="street-snapped-pill">Street</span>
+                  )}
+                  {street.advisory && (
+                    <span class="street-advisory-note">{street.advisory}</span>
+                  )}
+                </span>
+                <span class="itinerary-compact-time">
+                  {durMin} min {clickable ? '›' : ''}
+                </span>
+              </div>
+            );
+          };
+
           return (
             <div
               key={card.id}
               class={`itinerary-ranked-card ${
                 card.isDeduped ? 'ranked-card-optimal' : ''
               } ${isSelected ? 'ranked-card-selected' : ''}`}
+              onClick={() => mm && onSelectItinerary?.(mm)}
             >
               {/* Card Header: Rank # + Badges + Arrival Hero */}
               <div class="ranked-card-header">
                 <div class="ranked-badges-row">
                   <span class="rank-number-badge">#{idx + 1}</span>
-                  {card.isDeduped ? (
-                    <>
+                  {mm?.paretoTag && (
+                    mm.paretoTag === 'Direct Walk' ||
+                    mm.paretoTag === 'Citi Bike' ||
+                    mm.paretoTag === 'E-Bike' ? (
+                      <span class="profile-badge badge-multimodal">
+                        {mm.paretoTag}
+                      </span>
+                    ) : null
+                  )}
+                  {mm?.paretoTag !== 'Direct Walk' &&
+                    mm?.paretoTag !== 'Citi Bike' &&
+                    mm?.paretoTag !== 'E-Bike' &&
+                    (card.isDeduped ? (
+                      <>
+                        <span class="profile-badge badge-fastest">
+                          <span class="badge-icon">⚡</span> Fastest
+                        </span>
+                        <span class="profile-badge badge-transfers">
+                          <span class="badge-icon">🔄</span> Fewest Transfers
+                        </span>
+                        <span class="badge-optimal-pill">Best Match</span>
+                      </>
+                    ) : card.profile === 'fastest' ? (
                       <span class="profile-badge badge-fastest">
                         <span class="badge-icon">⚡</span> Fastest
                       </span>
+                    ) : (
                       <span class="profile-badge badge-transfers">
                         <span class="badge-icon">🔄</span> Fewest Transfers
                       </span>
-                      <span class="badge-optimal-pill">Best Match</span>
-                    </>
-                  ) : card.profile === 'fastest' ? (
-                    <span class="profile-badge badge-fastest">
-                      <span class="badge-icon">⚡</span> Fastest
-                    </span>
-                  ) : (
-                    <span class="profile-badge badge-transfers">
-                      <span class="badge-icon">🔄</span> Fewest Transfers
+                    ))}
+                  {mm?.reliabilityOnTimePct !== undefined && (
+                    <span
+                      class={`profile-badge ${
+                        mm.reliabilityOnTimePct >= 80
+                          ? 'badge-reliability-good'
+                          : 'badge-reliability-warn'
+                      }`}
+                    >
+                      {mm.reliabilityOnTimePct}% on-time
                     </span>
                   )}
                 </div>
@@ -208,11 +321,33 @@ export function RouteComparisonView({
                   {formatClockTime(card.departureTime)} – {formatClockTime(card.arrivalTime)}
                 </span>
                 <span class="glance-dot">•</span>
-                <span class="glance-transfers">{formatTransferCount(transferCount)}</span>
+                <span class="glance-transfers">
+                  {mm?.directLeg
+                    ? `${mm.directLeg.distanceMeters} m`
+                    : formatTransferCount(transferCount)}
+                </span>
               </div>
+
+              {mm?.resnappedNote && (
+                <div class="resnapped-note-banner">{mm.resnappedNote}</div>
+              )}
+
+              {mm?.accessibilityWarnings && mm.accessibilityWarnings.length > 0 && (
+                <div class="accessibility-outage-banner" role="note">
+                  <span>
+                    ⚠ {mm.accessibilityWarnings[0].equipmentType === 'EL' ? 'Elevator' : 'Escalator'} outage at{' '}
+                    {mm.accessibilityWarnings[0].stationName}: {mm.accessibilityWarnings[0].serving}
+                    {mm.accessibilityWarnings.length > 1
+                      ? ` (+${mm.accessibilityWarnings.length - 1} more)`
+                      : ''}
+                  </span>
+                </div>
+              )}
 
               {/* Leg Breakdown */}
               <div class="itinerary-legs-list">
+                {mm?.directLeg && renderStreetRow(mm.directLeg, 'Walk direct')}
+                {mm?.accessLeg && renderStreetRow(mm.accessLeg, 'Walk')}
                 {legModels.map((legModel, legIdx) => {
                   if (legModel.kind === 'start') {
                     return (
@@ -392,6 +527,7 @@ export function RouteComparisonView({
                     </div>
                   );
                 })}
+                {mm?.egressLeg && renderStreetRow(mm.egressLeg, 'Walk')}
               </div>
             </div>
           );

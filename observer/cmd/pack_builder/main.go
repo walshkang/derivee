@@ -325,9 +325,21 @@ func main() {
 			log.Fatalf("Failed to write patterns.json: %v", err)
 		}
 
+		stopsJSONPath := filepath.Join(tempDir, "stops.json")
+		if err := raptor.WriteStopsJSON(tt, mergedDataset.Stops, stopsJSONPath); err != nil {
+			log.Fatalf("Failed to write stops.json: %v", err)
+		}
+
+		routesJSONPath := filepath.Join(tempDir, "routes.json")
+		if err := raptor.WriteRoutesJSON(mergedDataset.Routes, routesJSONPath); err != nil {
+			log.Fatalf("Failed to write routes.json: %v", err)
+		}
+
 		if *buildTimetable {
 			extraAssets["timetable.bin"] = timetablePath
 			extraAssets["patterns.json"] = patternsPath
+			extraAssets["stops.json"] = stopsJSONPath
+			extraAssets["routes.json"] = routesJSONPath
 		}
 		if *emitTimetablePath != "" {
 			if err := copyFile(timetablePath, *emitTimetablePath); err != nil {

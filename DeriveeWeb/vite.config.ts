@@ -75,6 +75,87 @@ function basemapDevMiddleware() {
           stream.pipe(res);
         }
       });
+
+      // Local dev handlers for Street, Citi Bike, Geocode, and Delta APIs when CF Worker isn't proxied
+      if (!process.env.DERIVEE_API_URL) {
+        server.middlewares.use('/api/health', (_req: any, res: any) => {
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ ok: true, streetRoutingProvider: 'fallback_grid', mode: 'vite-dev' }));
+        });
+
+        server.middlewares.use('/api/route/street', async (req: any, res: any) => {
+          if (req.method !== 'POST') {
+            res.statusCode = 405;
+            res.end(JSON.stringify({ error: 'method_not_allowed' }));
+            return;
+          }
+          try {
+            const chunks: Buffer[] = [];
+            for await (const c of req) chunks.push(Buffer.from(c));
+            const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            const mod = await server.ssrLoadModule('/workers/derivee-api/src/street.ts');
+            const legs = Array.isArray(body?.legs) ? body.legs : [];
+            const payload = await mod.handleStreetRouteBatch(legs, process.env);
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify(payload));
+          } catch (err: any) {
+            res.statusCode = 400;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ error: err?.message || 'invalid_request', results: {} }));
+          }
+        });
+
+        server.middlewares.use('/api/live/citibike', async (_req: any, res: any) => {
+          try {
+            const mod = await server.ssrLoadModule('/workers/derivee-api/src/live.ts');
+            const data = await mod.getLiveCitiBikeDocks();
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify(data));
+          } catch {
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ source: 'cached-snapshot', updatedAt: Date.now(), docks: [] }));
+          }
+        });
+
+        server.middlewares.use('/api/live/ene', async (_req: any, res: any) => {
+          try {
+            const mod = await server.ssrLoadModule('/workers/derivee-api/src/live.ts');
+            const data = await mod.getLiveMtaEquipmentOutages();
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify(data));
+          } catch {
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ source: 'offline-fallback', updatedAt: Date.now(), outages: [] }));
+          }
+        });
+
+        server.middlewares.use('/api/places/geocode', async (req: any, res: any) => {
+          try {
+            const urlObj = new URL(req.originalUrl || req.url || '/', 'http://localhost');
+            const q = urlObj.searchParams.get('q') || '';
+            const mod = await server.ssrLoadModule('/workers/derivee-api/src/live.ts');
+            const data = await mod.searchNycPlacesGeocode(q);
+            res.statusCode = data.error ? 400 : 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify(data));
+          } catch {
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ results: [] }));
+          }
+        });
+
+        server.middlewares.use('/api/delta', (req: any, res: any) => {
+          const urlObj = new URL(req.originalUrl || req.url || '/', 'http://localhost');
+          const city = (urlObj.searchParams.get('city') || 'nyc').replace(/[^a-z0-9_-]/gi, '') || 'nyc';
+          const localDelta = path.resolve(__dirname, `../observer/pwa-reliability-${city}.json`);
+          res.setHeader('Content-Type', 'application/json');
+          if (fs.existsSync(localDelta)) {
+            res.end(fs.readFileSync(localDelta, 'utf8'));
+          } else {
+            res.end(JSON.stringify({ city, generated_at: 0, window_days: 30, routes: {} }));
+          }
+        });
+      }
     }
   };
 }
@@ -117,6 +198,16 @@ export const workboxConfig = {
 
 export default defineConfig({
   root: __dirname,
+  server: process.env.DERIVEE_API_URL
+    ? {
+        proxy: {
+          '/api': {
+            target: process.env.DERIVEE_API_URL,
+            changeOrigin: true,
+          },
+        },
+      }
+    : undefined,
   define: {
     __BUILD_HASH__: JSON.stringify(buildCommitHash),
     __BUILD_TIME__: JSON.stringify(buildTimestamp),

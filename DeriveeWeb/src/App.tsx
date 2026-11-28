@@ -6,12 +6,13 @@ import { Header } from './components/Header';
 import { SearchBar } from './components/SearchBar';
 import { PackInstaller } from './components/PackInstaller';
 import { BasemapView } from './components/BasemapView';
-import { TripPlanner } from './components/TripPlanner';
+import { TripPlanner, type PickedMapPoint } from './components/TripPlanner';
 import { SystemInfoDrawer } from './components/SystemInfoDrawer';
 import { InstallModal } from './components/InstallModal';
 import { BottomSheet } from './components/BottomSheet';
 import { TransitOverlays } from './components/TransitOverlays';
 import type { InstalledPackState } from './types/pack';
+import type { StreetLegSpec } from './types/streetRouting';
 import { isPackDismissed, setPackDismissed } from './utils/opfs';
 import { useTheme } from './hooks/useTheme';
 import type { Map } from 'maplibre-gl';
@@ -25,6 +26,9 @@ export function App() {
   const [packExpanded, setPackExpanded] = useState<boolean>(false);
   const [mapInstance, setMapInstance] = useState<Map | null>(null);
   const [focusedRouteId, setFocusedRouteId] = useState<string | null>(null);
+  const [activeStreetLegs, setActiveStreetLegs] = useState<StreetLegSpec[]>([]);
+  const [pinPickTarget, setPinPickTarget] = useState<'origin' | 'dest' | null>(null);
+  const [pickedMapPoint, setPickedMapPoint] = useState<PickedMapPoint | null>(null);
   const [sheetDetent, setSheetDetent] = useState<number>(15);
 
   useEffect(() => {
@@ -74,6 +78,20 @@ export function App() {
         map={mapInstance}
         isPackInstalled={Boolean(packState?.isInstalled)}
         focusedRouteId={focusedRouteId}
+        activeStreetLegs={activeStreetLegs}
+        onPickMapPoint={
+          pinPickTarget
+            ? (pt) => {
+                setPickedMapPoint({
+                  target: pinPickTarget,
+                  lat: pt.lat,
+                  lng: pt.lng,
+                  nonce: Date.now(),
+                });
+                setPinPickTarget(null);
+              }
+            : undefined
+        }
       />
 
       <Header
@@ -106,6 +124,10 @@ export function App() {
           <TripPlanner
             isInstalled={true}
             onFocusedRouteIdChange={setFocusedRouteId}
+            onStreetLegsChange={setActiveStreetLegs}
+            pinPickTarget={pinPickTarget}
+            onRequestMapPick={setPinPickTarget}
+            pickedMapPoint={pickedMapPoint}
             onSelectLeg={(leg) => {
               if (leg && sheetDetent < 50) {
                 setSheetDetent(50);

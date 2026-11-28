@@ -1,3 +1,5 @@
+import type { CandidateStopItem } from './streetRouting.ts';
+
 export interface StopItem {
   id: number;
   name: string;
@@ -33,6 +35,7 @@ export interface RoutingSegment {
 export type RoutingProfile = 'fastest' | 'fewest_transfers';
 
 export const ROUTING_FLAG_NONE = 0;
+export const ROUTING_FLAG_WHEELCHAIR_ACCESSIBLE = 1; // 1 << 0
 export const ROUTING_FLAG_AVOID_TRANSFERS = 2; // 1 << 1
 
 export interface RankedItinerary {
@@ -64,16 +67,36 @@ export type RoutingWorkerIncomingMessage =
       profile?: RoutingProfile;
       flags?: number;
       queryId?: string | number;
+    }
+  | {
+      type: 'FIND_STOPS';
+      lat: number;
+      lon: number;
+      maxRadiusMeters?: number;
+      flags?: number;
+      maxResults?: number;
+      queryId?: string | number;
     };
 
 export type RoutingWorkerOutgoingMessage =
-  | { type: 'READY'; loadTimeMs: number; patterns?: RoutePatternEntry[] }
+  | {
+      type: 'READY';
+      loadTimeMs: number;
+      patterns?: RoutePatternEntry[];
+      packStops?: StopItem[];
+      packRoutes?: Record<string, RouteItem>;
+    }
   | { type: 'ERROR'; message: string; queryId?: string | number }
   | {
       type: 'RESULT';
       segments: RoutingSegment[];
       profile?: RoutingProfile;
       flags?: number;
+      queryId?: string | number;
+    }
+  | {
+      type: 'STOPS_RESULT';
+      stops: CandidateStopItem[];
       queryId?: string | number;
     };
 
