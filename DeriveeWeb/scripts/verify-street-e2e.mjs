@@ -254,6 +254,19 @@ async function run() {
 
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
 
+    // Verify Basemap + pre-install TransitOverlays mount subway ribbons & station bullets before OPFS install
+    await page.waitForFunction(
+      () =>
+        Boolean(
+          window.__mapInstance &&
+            window.__mapInstance.getLayer('transit-lines-layer') &&
+            window.__mapInstance.getLayer('transit-stations-layer')
+        ),
+      null,
+      { timeout: 20_000 }
+    );
+    console.log('[E2E] Verified basemap + pre-install subway lines & station overlays rendered');
+
     // Seed OPFS nyc pack directory so App renders TripPlanner on reload
     await page.evaluate(async () => {
       const root = await navigator.storage.getDirectory();

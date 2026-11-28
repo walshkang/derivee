@@ -20,6 +20,7 @@ import {
   highlightRouteOnMap,
   clipRouteShapeToStops,
   updateStreetLegsOnMap,
+  loadTransitLinesGeoJson,
 } from '../utils/transitOverlays';
 import type { TransitLegDisplay } from '../utils/itineraryDisplay';
 import type { StreetLegSpec } from '../types/streetRouting';
@@ -60,31 +61,59 @@ export function TransitOverlays({
   const linesGeojsonRef = useRef<any>(null);
 
   useEffect(() => {
-    if (!map || !isPackInstalled) return;
+    if (!map) return;
 
     let isCancelled = false;
+    const abortController = new AbortController();
     let clickHandler: ((e: MapMouseEvent & { features?: MapGeoJSONFeature[] }) => void) | null = null;
     let enterHandler: (() => void) | null = null;
     let leaveHandler: (() => void) | null = null;
 
     const loadOverlays = async () => {
-      setTransitState('loading');
+      const packInstalled = Boolean(isPackInstalled);
+      if (packInstalled) {
+        setTransitState('loading');
+      }
       try {
-        const [linesGeojson, stopsData] = await Promise.all([
-          (async () => {
-            const dir = await getCityDirectory(slug);
-            if (!dir) throw new Error('City directory not found');
-            const handle = await dir.getFileHandle('transit-lines.geojson');
-            const file = await handle.getFile();
-            const text = await file.text();
-            return JSON.parse(text);
-          })(),
-          (async () => {
-            const res = await fetch('/data/stops.json');
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            return (await res.json()) as StopItem[];
-          })(),
-        ]);
+        const linesGeojson = await loadTransitLinesGeoJson(slug, {
+          isPackInstalled: packInstalled,
+          readOpfsText: async (citySlug, fileName) => {
+            const dir = await getCityDirectory(citySlug);
+            if (!dir) return null;
+            try {
+              const handle = await dir.getFileHandle(fileName);
+              const file = await handle.getFile();
+              return await file.text();
+            } catch {
+              return null;
+            }
+          },
+          fetchPreInstallGeoJson: async (citySlug) => {
+            const res = await fetch(`/api/transit-lines?city=${encodeURIComponent(citySlug)}`, {
+              signal: abortController.signal,
+            });
+            if (!res.ok) return null;
+            const ct = res.headers.get('content-type') || '';
+            if (!ct.includes('json')) return null;
+            return await res.json();
+          },
+        });
+
+        if (isCancelled) return;
+        if (!linesGeojson) {
+          setTransitState('ready');
+          return;
+        }
+
+        if (!packInstalled) {
+          setTransitState('loading');
+        }
+
+        const stopsRes = await fetch('/data/stops.json', {
+          signal: abortController.signal,
+        });
+        if (!stopsRes.ok) throw new Error(`HTTP ${stopsRes.status}`);
+        const stopsData = (await stopsRes.json()) as StopItem[];
 
         if (isCancelled) return;
         linesGeojsonRef.current = linesGeojson;
@@ -168,7 +197,7 @@ export function TransitOverlays({
 
         setTransitState('ready');
       } catch (err) {
-        if (!isCancelled) {
+        if (!isCancelled && !abortController.signal.aborted) {
           setTransitState('error');
         }
       }
@@ -185,6 +214,7 @@ export function TransitOverlays({
 
     return () => {
       isCancelled = true;
+      abortController.abort();
       map.off('style.load', handleStyleLoad);
       if (popupRef.current) {
         popupRef.current.remove();

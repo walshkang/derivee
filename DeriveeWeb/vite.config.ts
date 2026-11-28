@@ -155,6 +155,73 @@ function basemapDevMiddleware() {
             res.end(JSON.stringify({ city, generated_at: 0, window_days: 30, routes: {} }));
           }
         });
+
+        const transitLinesCache = new Map<string, string>();
+        server.middlewares.use('/api/transit-lines', async (req: any, res: any) => {
+          const urlObj = new URL(req.originalUrl || req.url || '/', 'http://localhost');
+          const city = (urlObj.searchParams.get('city') || 'nyc').replace(/[^a-z0-9_-]/gi, '') || 'nyc';
+          res.setHeader('Content-Type', 'application/json');
+          res.setHeader('Access-Control-Allow-Origin', '*');
+
+          if (transitLinesCache.has(city)) {
+            res.end(transitLinesCache.get(city));
+            return;
+          }
+
+          const packPath = path.resolve(__dirname, `../DeriveeNative/Derivee/city-${city}.pack.zst`);
+          if (!fs.existsSync(packPath)) {
+            res.statusCode = 404;
+            res.end(JSON.stringify({ error: 'not_found' }));
+            return;
+          }
+
+          try {
+            const { init, decompress } = await import('@bokuweb/zstd-wasm');
+            const { parseTar } = await import('nanotar');
+            await init();
+            const compressed = fs.readFileSync(packPath);
+            const decompressed = decompress(new Uint8Array(compressed));
+            const entries = parseTar(decompressed);
+            const geoEntry = entries.find((e) => e.name === 'transit-lines.geojson' && e.data);
+            if (!geoEntry?.data) {
+              res.statusCode = 404;
+              res.end(JSON.stringify({ error: 'transit_lines_missing' }));
+              return;
+            }
+            const text = Buffer.from(geoEntry.data).toString('utf8');
+            transitLinesCache.set(city, text);
+            res.end(text);
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: err?.message || 'extract_failed' }));
+          }
+        });
+
+        server.middlewares.use('/api/realtime/arrivals', async (req: any, res: any) => {
+          res.setHeader('Content-Type', 'application/json');
+          try {
+            const urlObj = new URL(req.originalUrl || req.url || '/', 'http://localhost');
+            const stopId = urlObj.searchParams.get('stop_id') || urlObj.searchParams.get('stop');
+            if (!stopId) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: 'missing_stop' }));
+              return;
+            }
+            const routeId = urlObj.searchParams.get('route_id') || urlObj.searchParams.get('route') || undefined;
+            const mod = await server.ssrLoadModule('/workers/derivee-api/src/gtfs.ts');
+            const data = await mod.getLiveArrivalsForStop(stopId, { routeId });
+            res.end(JSON.stringify(data));
+          } catch {
+            res.statusCode = 503;
+            res.end(JSON.stringify({ error: 'feed_unavailable' }));
+          }
+        });
+
+        server.middlewares.use('/api/me', (_req: any, res: any) => {
+          res.statusCode = 401;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: 'unauthorized', mode: 'vite-dev' }));
+        });
       }
     }
   };

@@ -954,3 +954,55 @@ export function updateStreetLegsOnMap(
     // Degrade cleanly during style reloads
   }
 }
+
+export interface LoadTransitLinesOptions {
+  isPackInstalled: boolean;
+  readOpfsText: (slug: string, fileName: string) => Promise<string | null>;
+  fetchPreInstallGeoJson?: (slug: string) => Promise<any | null>;
+}
+
+/**
+ * Resolves `transit-lines.geojson` for the map overlay.
+ * Uses OPFS exclusively when `isPackInstalled` is true (zero network calls offline).
+ * Before pack installation, falls back cleanly to a pre-install endpoint if available.
+ */
+export async function loadTransitLinesGeoJson(
+  slug: string,
+  opts: LoadTransitLinesOptions
+): Promise<any | null> {
+  if (opts.isPackInstalled) {
+    const text = await opts.readOpfsText(slug, 'transit-lines.geojson');
+    if (!text) {
+      throw new Error('City transit-lines.geojson missing from OPFS');
+    }
+    return JSON.parse(text);
+  }
+
+  try {
+    const opfsText = await opts.readOpfsText(slug, 'transit-lines.geojson');
+    if (opfsText) {
+      return JSON.parse(opfsText);
+    }
+  } catch {
+    // OPFS may not exist yet before pack installation
+  }
+
+  if (!opts.fetchPreInstallGeoJson) {
+    return null;
+  }
+
+  try {
+    const remote = await opts.fetchPreInstallGeoJson(slug);
+    if (
+      remote &&
+      typeof remote === 'object' &&
+      remote.type === 'FeatureCollection' &&
+      Array.isArray(remote.features)
+    ) {
+      return remote;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

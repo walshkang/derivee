@@ -15,6 +15,7 @@ import {
   getTransitLinesLayerConfig,
   getTransitStationsLayerConfig,
   escapeHtml,
+  loadTransitLinesGeoJson,
 } from '../transitOverlays.ts';
 import type { StopItem } from '../../types/routing.ts';
 
@@ -273,6 +274,43 @@ describe('Transit Overlays Layer & Station Data Tests', () => {
         TRANSIT_LINES_LAYER_ID,
         'Casing and ribbon layer IDs must be distinct for MapLibre stack ordering'
       );
+    });
+  });
+
+  describe('Pre-Install & Offline OPFS GeoJSON Loading', () => {
+    const sampleCollection = {
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: [] }, properties: { trunk_color_hex: '#EE352E' } }],
+    };
+
+    it('reads from OPFS without network requests when pack is installed', async () => {
+      let fetched = false;
+      const result = await loadTransitLinesGeoJson('nyc', {
+        isPackInstalled: true,
+        readOpfsText: async () => JSON.stringify(sampleCollection),
+        fetchPreInstallGeoJson: async () => {
+          fetched = true;
+          return null;
+        },
+      });
+      assert.deepStrictEqual(result, sampleCollection);
+      assert.strictEqual(fetched, false);
+    });
+
+    it('falls back to /api/transit-lines before OPFS pack install and ignores invalid responses cleanly', async () => {
+      const preview = await loadTransitLinesGeoJson('nyc', {
+        isPackInstalled: false,
+        readOpfsText: async () => null,
+        fetchPreInstallGeoJson: async () => sampleCollection,
+      });
+      assert.deepStrictEqual(preview, sampleCollection);
+
+      const missing = await loadTransitLinesGeoJson('nyc', {
+        isPackInstalled: false,
+        readOpfsText: async () => null,
+        fetchPreInstallGeoJson: async () => null,
+      });
+      assert.strictEqual(missing, null);
     });
   });
 });
