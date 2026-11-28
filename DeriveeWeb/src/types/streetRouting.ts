@@ -125,6 +125,20 @@ export interface EquipmentOutage {
   matchedStopIds: number[];
 }
 
+export type TrainCarZone = 'front' | 'middle' | 'rear';
+
+export interface LegBoardingCoach {
+  /** Index of the transit leg (0-based among non-transfer transit legs matching `legModel.legIndex`) */
+  legIndex: number;
+  carZone: TrainCarZone;
+  carLabel: string;
+  carRange: string;
+  transferNote?: string;
+  transferKind?: 'cross-platform' | 'stairs' | 'escalator' | 'passageway';
+  bestExitLabel?: string;
+  bestExitDistanceM?: number;
+}
+
 export interface MultimodalItinerary extends RankedItinerary {
   paretoTag?: MultimodalParetoTag;
   accessLeg?: StreetLegSpec;
@@ -143,6 +157,10 @@ export interface MultimodalItinerary extends RankedItinerary {
   reliabilitySampleCount?: number;
   /** Active elevator/escalator outage warnings affecting stops on this itinerary */
   accessibilityWarnings?: EquipmentOutage[];
+  /** Per-transit-leg boarding car & best exit hints keyed by non-transfer legIndex */
+  boardingCoachByLegIndex?: Record<number, LegBoardingCoach>;
+  /** Crisp 1-line summary for itinerary comparison cards */
+  boardingHeadline?: string | null;
 }
 
 export interface CandidateStopItem {

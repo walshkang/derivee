@@ -356,6 +356,14 @@ async function run() {
     );
     console.log('[E2E] Verified POST /api/route/street with avoidStairs=true');
 
+    // 5.5 Verify boarding coach headline + car zone pill render and inspect transit leg detail
+    const coachHeadlineCount = await page.locator('.boarding-coach-headline').count();
+    assert.ok(coachHeadlineCount >= 1, 'Expected boarding coach headline on transit itinerary card');
+    await page.locator('.itinerary-leg-card.itinerary-leg-card-tappable').first().click();
+    await page.waitForSelector('.leg-detail-container .boarding-coach-headline', { timeout: 5_000 });
+    await page.getByRole('button', { name: /Back to routes/i }).click();
+    console.log('[E2E] Verified car boarding coach card + LegDetailView drill-in');
+
     // 6. Click a street row to open LegDetailView and toggle Turn-by-Turn Steps accordion
     const streetRow = page.locator('.itinerary-walk-access.itinerary-leg-card-tappable').first();
     await streetRow.click();

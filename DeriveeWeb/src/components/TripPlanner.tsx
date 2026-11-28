@@ -32,6 +32,7 @@ import type {
   BikeDock,
   DeltaReliabilitySummary,
   EquipmentOutage,
+  LegBoardingCoach,
   MultimodalItinerary,
   PlaceGeocodeItem,
   RouteEndpoint,
@@ -118,6 +119,7 @@ export function TripPlanner({
   const [hasQueried, setHasQueried] = useState<boolean>(false);
   const [routeError, setRouteError] = useState<string | null>(null);
   const [selectedLeg, setSelectedLeg] = useState<TransitLegDisplay | null>(null);
+  const [selectedLegCoach, setSelectedLegCoach] = useState<LegBoardingCoach | null>(null);
   const [selectedStreetLeg, setSelectedStreetLeg] = useState<StreetLegSpec | null>(null);
   const [bikeDocks, setBikeDocks] = useState<BikeDock[]>([]);
   const [outages, setOutages] = useState<EquipmentOutage[]>([]);
@@ -528,6 +530,7 @@ export function TripPlanner({
     setRouteError(null);
     setHasQueried(false);
     setSelectedLeg(null);
+    setSelectedLegCoach(null);
     setSelectedStreetLeg(null);
     onStreetLegsChange?.([]);
     onFocusedRouteIdChange?.(null);
@@ -596,9 +599,10 @@ export function TripPlanner({
     );
   };
 
-  const handleSelectLeg = (leg: TransitLegDisplay) => {
+  const handleSelectLeg = (leg: TransitLegDisplay, coach?: LegBoardingCoach | null) => {
     setSelectedStreetLeg(null);
     setSelectedLeg(leg);
+    setSelectedLegCoach(coach ?? null);
     const routeIdStr = leg.routeId ? String(leg.routeId) : null;
     onFocusedRouteIdChange?.(routeIdStr);
     onSelectLeg?.(leg);
@@ -606,6 +610,7 @@ export function TripPlanner({
 
   const handleSelectStreetLeg = (leg: StreetLegSpec) => {
     setSelectedLeg(null);
+    setSelectedLegCoach(null);
     setSelectedStreetLeg(leg);
     onFocusedRouteIdChange?.(null);
     onSelectLeg?.(null);
@@ -613,6 +618,7 @@ export function TripPlanner({
 
   const handleBackFromLegDetail = () => {
     setSelectedLeg(null);
+    setSelectedLegCoach(null);
     setSelectedStreetLeg(null);
     onFocusedRouteIdChange?.(null);
     onSelectLeg?.(null);
@@ -808,6 +814,7 @@ export function TripPlanner({
         departureTimestamp: depSec,
         stops,
         stopsMap,
+        routesMap,
         patternsMap: patterns,
         reliabilitySummary,
         bikeDocks,
@@ -1263,6 +1270,7 @@ export function TripPlanner({
         <LegDetailView
           leg={selectedLeg}
           streetLeg={selectedStreetLeg}
+          boardingCoach={selectedLegCoach}
           routesMap={routesMap}
           stopsMap={stopsMap}
           outages={outages}

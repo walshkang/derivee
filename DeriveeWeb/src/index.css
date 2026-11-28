@@ -4003,5 +4003,33 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   color: var(--text-primary);
 }
 
+.boarding-coach-headline {
+  margin: 6px 0 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: var(--text-primary);
+}
+
+.boarding-car-pill {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 179, 0, 0.16);
+  color: #d97706;
+  border: 1px solid rgba(255, 179, 0, 0.35);
+}
+
+.boarding-coach-meta-note {
+  margin-top: 3px;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  line-height: 1.3;
+}
+
 
 

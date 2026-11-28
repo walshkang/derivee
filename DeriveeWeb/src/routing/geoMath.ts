@@ -33,6 +33,29 @@ export function bearingDegrees(a: Coordinates, b: Coordinates): number {
   return (toDeg(Math.atan2(y, x)) + 360) % 360;
 }
 
+/**
+ * Project local offsets (rightMeters, forwardMeters) rotated clockwise from true North into [lng, lat].
+ */
+export function localToLngLat(
+  origin: Coordinates,
+  rightMeters: number,
+  forwardMeters: number,
+  bearingDeg: number
+): [number, number] {
+  const rad = (bearingDeg * Math.PI) / 180;
+  const sin = Math.sin(rad);
+  const cos = Math.cos(rad);
+  const eastM = forwardMeters * sin + rightMeters * cos;
+  const northM = forwardMeters * cos - rightMeters * sin;
+  const dLat = northM / EARTH_M_PER_DEG_LAT;
+  const dLng =
+    eastM / (EARTH_M_PER_DEG_LAT * Math.cos((origin.lat * Math.PI) / 180));
+  return [
+    Number((origin.lng + dLng).toFixed(6)),
+    Number((origin.lat + dLat).toFixed(6)),
+  ];
+}
+
 /** Manhattan street grid factor (~1.24x crow-flies) at ~4.7 km/h (~78 m/min). */
 export function walkMinutes(distanceMeters: number): number {
   const streetMeters = distanceMeters * 1.24;

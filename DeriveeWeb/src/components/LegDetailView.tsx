@@ -13,7 +13,7 @@
 
 import { useState, useEffect } from 'preact/hooks';
 import type { RouteItem, StopItem } from '../types/routing.ts';
-import type { EquipmentOutage, StreetLegSpec } from '../types/streetRouting.ts';
+import type { EquipmentOutage, LegBoardingCoach, StreetLegSpec } from '../types/streetRouting.ts';
 import { findOutagesForStop } from '../routing/accessibility.ts';
 import {
   type TransitLegDisplay,
@@ -27,6 +27,7 @@ import { getRouteBadge } from '../utils/routeBadge.ts';
 export interface LegDetailViewProps {
   leg?: TransitLegDisplay | null;
   streetLeg?: StreetLegSpec | null;
+  boardingCoach?: LegBoardingCoach | null;
   routesMap?: Map<string, RouteItem>;
   stopsMap?: Map<number, StopItem>;
   outages?: EquipmentOutage[];
@@ -39,6 +40,7 @@ export interface LegDetailViewProps {
 export function LegDetailView({
   leg,
   streetLeg,
+  boardingCoach = null,
   routesMap,
   stopsMap,
   outages = [],
@@ -376,6 +378,25 @@ export function LegDetailView({
             </div>
           );
         })()}
+
+        {boardingCoach && (
+          <div class="boarding-coach-headline" role="note" style={{ marginTop: '8px' }}>
+            <div>
+              <strong>🚇 {boardingCoach.carLabel}</strong> ({boardingCoach.carRange})
+            </div>
+            {boardingCoach.transferNote && (
+              <div class="boarding-coach-meta-note">{boardingCoach.transferNote}</div>
+            )}
+            {boardingCoach.bestExitLabel && (
+              <div class="boarding-coach-meta-note">
+                Recommended exit: {boardingCoach.bestExitLabel}
+                {boardingCoach.bestExitDistanceM
+                  ? ` (~${boardingCoach.bestExitDistanceM} m to destination)`
+                  : ''}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Stop Ladder or Graceful Empty State */}

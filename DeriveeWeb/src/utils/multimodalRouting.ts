@@ -7,6 +7,7 @@ import {
 } from '../routing/streetRouting.ts';
 import { buildBikeCandidates } from '../routing/bikeCandidates.ts';
 import { findOutagesForItinerary } from '../routing/accessibility.ts';
+import { computeItineraryCoaching } from '../routing/boardingCoach.ts';
 import {
   areItinerariesIdentical,
   countTransfers,
@@ -16,6 +17,7 @@ import {
 import {
   ROUTING_FLAG_NONE,
   ROUTING_FLAG_WHEELCHAIR_ACCESSIBLE,
+  type RouteItem,
   type RoutePatternEntry,
   type RoutingProfile,
   type RoutingSegment,
@@ -295,6 +297,7 @@ export interface PlanMultimodalParams {
   departureTimestamp: number;
   stops: StopItem[];
   stopsMap: Map<number, StopItem>;
+  routesMap?: Map<string, RouteItem>;
   patternsMap?: RoutePatternEntry[] | null;
   reliabilitySummary?: DeltaReliabilitySummary | null;
   bikeDocks?: BikeDock[];
@@ -322,6 +325,7 @@ export async function planMultimodalRoutes(
     departureTimestamp,
     stops,
     stopsMap,
+    routesMap,
     patternsMap,
     reliabilitySummary,
     bikeDocks = [],
@@ -523,6 +527,14 @@ export async function planMultimodalRoutes(
         ? Math.max(1, Math.round(egressLeg.durationSeconds / 60))
         : 0;
 
+      const coaching = computeItineraryCoaching({
+        segments: segs,
+        stopsMap,
+        patternsMap,
+        routesMap,
+        destinationCoord: { lat: destination.lat, lng: destination.lng },
+      });
+
       const base: MultimodalItinerary = {
         id: `${isDeduped ? 'itinerary-optimal-deduped' : `itinerary-${profile}`}-${orig.stop_id}-${dst.stop_id}`,
         profile,
@@ -545,6 +557,8 @@ export async function planMultimodalRoutes(
         accessibilityWarnings: findOutagesForItinerary(segs, stopsMap, outages, {
           includeEscalators: avoidStairs,
         }),
+        boardingCoachByLegIndex: coaching.byLegIndex,
+        boardingHeadline: coaching.headline,
       };
 
       return attachReliabilityMetrics(base, patternsMap, reliabilitySummary);
@@ -640,9 +654,22 @@ export async function planMultimodalRoutes(
         avoidStairs,
         worker,
       });
-      bikeCards = rawBikes.map((c) =>
-        attachReliabilityMetrics(c, patternsMap, reliabilitySummary)
-      );
+      bikeCards = rawBikes.map((c) => {
+        const withRel = attachReliabilityMetrics(c, patternsMap, reliabilitySummary);
+        if (withRel.segments.length === 0) return withRel;
+        const coaching = computeItineraryCoaching({
+          segments: withRel.segments,
+          stopsMap,
+          patternsMap,
+          routesMap,
+          destinationCoord: { lat: destination.lat, lng: destination.lng },
+        });
+        return {
+          ...withRel,
+          boardingCoachByLegIndex: coaching.byLegIndex,
+          boardingHeadline: coaching.headline,
+        };
+      });
     } catch {
       bikeCards = [];
     }

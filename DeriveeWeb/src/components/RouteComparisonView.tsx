@@ -17,7 +17,11 @@ import type {
   RankedItinerary,
   RoutePatternEntry,
 } from '../types/routing';
-import type { MultimodalItinerary, StreetLegSpec } from '../types/streetRouting';
+import type {
+  LegBoardingCoach,
+  MultimodalItinerary,
+  StreetLegSpec,
+} from '../types/streetRouting';
 import {
   describeItinerary,
   countTransfers,
@@ -44,7 +48,7 @@ interface RouteComparisonViewProps {
   routeError: string | null;
   hasQueried: boolean;
   patternsMap?: RoutePatternEntry[] | null;
-  onSelectLeg?: (leg: TransitLegDisplay) => void;
+  onSelectLeg?: (leg: TransitLegDisplay, coach?: LegBoardingCoach | null) => void;
   onSelectStreetLeg?: (leg: StreetLegSpec) => void;
 }
 
@@ -344,6 +348,12 @@ export function RouteComparisonView({
                 </div>
               )}
 
+              {mm?.boardingHeadline && (
+                <div class="boarding-coach-headline">
+                  <span>🚇 {mm.boardingHeadline}</span>
+                </div>
+              )}
+
               {/* Leg Breakdown */}
               <div class="itinerary-legs-list">
                 {mm?.directLeg && renderStreetRow(mm.directLeg, 'Walk direct')}
@@ -440,6 +450,7 @@ export function RouteComparisonView({
                   }
 
                   const routeBadge = getRouteBadge(legModel.routeId, routesMap);
+                  const legCoach = mm?.boardingCoachByLegIndex?.[legModel.legIndex] ?? null;
                   const isTappable = Boolean(onSelectLeg);
 
                   return (
@@ -448,13 +459,13 @@ export function RouteComparisonView({
                       class={`itinerary-leg-card ${isTappable ? 'itinerary-leg-card-tappable' : ''}`}
                       role={isTappable ? 'button' : undefined}
                       tabIndex={isTappable ? 0 : undefined}
-                      onClick={isTappable ? () => onSelectLeg?.(legModel) : undefined}
+                      onClick={isTappable ? () => onSelectLeg?.(legModel, legCoach) : undefined}
                       onKeyDown={
                         isTappable
                           ? (e) => {
                               if (e.key === 'Enter' || e.key === ' ') {
                                 e.preventDefault();
-                                onSelectLeg?.(legModel);
+                                onSelectLeg?.(legModel, legCoach);
                               }
                             }
                           : undefined
@@ -480,6 +491,11 @@ export function RouteComparisonView({
                             </span>
                           </span>
                         ) : null}
+                        {legCoach && (
+                          <span class="boarding-car-pill" title={legCoach.carRange}>
+                            {legCoach.carLabel}
+                          </span>
+                        )}
                         <div class="leg-header-right">
                           <span class="leg-duration-tag">
                             {legModel.durationMinutes > 0
@@ -518,10 +534,25 @@ export function RouteComparisonView({
                         </div>
                       </div>
 
-                      {legModel.intermediateStopsCount && legModel.intermediateStopsCount > 0 ? (
+                      {(legModel.intermediateStopsCount && legModel.intermediateStopsCount > 0) ||
+                      legCoach?.transferNote ||
+                      legCoach?.bestExitLabel ? (
                         <div class="leg-transit-meta">
-                          {legModel.intermediateStopsCount} intermediate{' '}
-                          {legModel.intermediateStopsCount === 1 ? 'stop' : 'stops'}
+                          {legModel.intermediateStopsCount && legModel.intermediateStopsCount > 0 && (
+                            <span>
+                              {legModel.intermediateStopsCount} intermediate{' '}
+                              {legModel.intermediateStopsCount === 1 ? 'stop' : 'stops'}
+                            </span>
+                          )}
+                          {legCoach?.transferNote && (
+                            <div class="boarding-coach-meta-note">{legCoach.transferNote}</div>
+                          )}
+                          {legCoach?.bestExitLabel && (
+                            <div class="boarding-coach-meta-note">
+                              Exit: {legCoach.bestExitLabel}
+                              {legCoach.bestExitDistanceM ? ` (${legCoach.bestExitDistanceM} m)` : ''}
+                            </div>
+                          )}
                         </div>
                       ) : null}
                     </div>
