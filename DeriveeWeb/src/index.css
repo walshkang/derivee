@@ -2098,31 +2098,44 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   bottom: 0;
   left: 0;
   right: 0;
-  background: var(--bg-color, white);
-  border-top: 1px solid var(--border-color, #ddd);
-  border-radius: 16px 16px 0 0;
+  background: var(--bg-sheet);
+  color: var(--text-primary);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 18px 18px 0 0;
   padding: 16px;
   max-height: 50vh;
+  max-height: 50dvh;
   overflow-y: auto;
+  min-height: 0;
   z-index: 1000;
-  box-shadow: 0 -2px 12px rgba(0,0,0,0.15);
+  box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.35);
 }
 .station-arrivals-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   margin-bottom: 12px;
 }
 .station-arrivals-header h3 {
   margin: 0;
   font-size: 16px;
+  color: var(--text-primary);
 }
 .station-arrivals-close {
   background: none;
   border: none;
   font-size: 18px;
+  color: var(--text-secondary);
   cursor: pointer;
   padding: 4px 8px;
+  border-radius: 8px;
+}
+.station-arrivals-close:hover {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
 }
 .station-arrivals-list {
   list-style: none;
@@ -2134,7 +2147,7 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   align-items: center;
   gap: 10px;
   padding: 8px 0;
-  border-bottom: 1px solid var(--border-color, #eee);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .arrival-live-dot {
   width: 8px;
@@ -2159,7 +2172,7 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
 }
 .arrival-dest {
   flex: 1;
-  color: var(--text-secondary, #666);
+  color: var(--text-secondary);
   font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2172,7 +2185,19 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
 .station-arrivals-loading, .station-arrivals-error, .station-arrivals-empty {
   padding: 20px;
   text-align: center;
-  color: var(--text-secondary, #666);
+  color: var(--text-secondary);
+}
+
+@media (min-width: 960px) {
+  .station-arrivals-sheet {
+    left: auto;
+    right: 16px;
+    bottom: 52px;
+    width: 380px;
+    border-radius: 16px;
+    border: 1px solid var(--border-subtle);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+  }
 }
 
 .stop-input-group {
@@ -3161,7 +3186,7 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   bottom: 0;
   left: 0;
   right: 0;
-  background: rgba(11, 16, 25, 0.95);
+  background: var(--bg-sheet);
   backdrop-filter: blur(28px);
   -webkit-backdrop-filter: blur(28px);
   border-top-left-radius: 20px;
@@ -3172,6 +3197,7 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  pointer-events: auto;
 }
 
 .bottom-sheet-handle-container {
@@ -3181,6 +3207,11 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   padding: 8px 0 4px 0;
   cursor: grab;
   touch-action: none;
+  flex-shrink: 0;
+}
+
+.bottom-sheet-handle-container:active {
+  cursor: grabbing;
 }
 
 .bottom-sheet-handle {
@@ -3200,16 +3231,22 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
 .sheet-header-area {
   display: flex;
   flex-direction: column;
-  padding: 0 16px 6px 16px;
+  padding: 0 16px 8px 16px;
   flex-shrink: 0;
   border-bottom: 1px solid var(--border-subtle);
+  cursor: grab;
+}
+
+.sheet-header-area:active {
+  cursor: grabbing;
 }
 
 .sheet-display-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .sheet-display-label {
@@ -3220,6 +3257,44 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   color: var(--text-muted);
 }
 
+.sheet-header-right-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sheet-detent-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sheet-detent-btn {
+  appearance: none;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.sheet-detent-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-highlight);
+}
+
+.sheet-detent-btn.active {
+  background: rgba(255, 179, 0, 0.16);
+  border-color: rgba(255, 179, 0, 0.45);
+  color: var(--text-primary);
+}
+
 .bottom-sheet-content {
   flex: 1;
   overflow-y: auto;
@@ -3227,6 +3302,60 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
   padding: 0 max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+
+/* Unwrap inner cards inside the resizable sheet so there is one clean scroll container */
+.bottom-sheet .trip-planner-card {
+  max-width: 100%;
+  max-height: none;
+  overflow-y: visible;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 10px 0 4px;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.bottom-sheet .pack-installer-card {
+  max-width: 100%;
+  margin: 10px 0 6px;
+}
+
+/* Apple Maps Desktop Floating Sidebar & Maximize Support */
+@media (min-width: 960px) {
+  .bottom-sheet {
+    top: 12px;
+    bottom: 12px;
+    left: 16px;
+    right: auto;
+    width: 416px;
+    height: auto !important;
+    max-height: none;
+    border-radius: 18px;
+    border: 1px solid var(--border-subtle);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42);
+    transition: width 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.24s ease !important;
+  }
+
+  .bottom-sheet[data-detent="90"] {
+    width: min(640px, calc(100vw - 32px));
+  }
+
+  .bottom-sheet[data-detent="15"] {
+    bottom: auto;
+    width: 348px;
+  }
+
+  .bottom-sheet[data-detent="15"] .bottom-sheet-content {
+    display: none;
+  }
+
+  .bottom-sheet[data-detent="15"] .sheet-header-area {
+    border-bottom: none;
+    padding-bottom: 10px;
+  }
 }
 
 @media (display-mode: standalone) {
@@ -3358,6 +3487,13 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.08), 0 -1px 0 rgba(0, 0, 0, 0.04);
 }
 
+@media (min-width: 960px) {
+  [data-theme="light"] .bottom-sheet {
+    border: 1px solid var(--border-subtle);
+    box-shadow: 0 18px 48px rgba(15, 23, 42, 0.14);
+  }
+}
+
 [data-theme="light"] .bottom-sheet-handle {
   background-color: var(--border-highlight);
 }
@@ -3382,6 +3518,12 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   background-color: var(--bg-card);
   border: 1px solid var(--border-subtle);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.06);
+}
+
+[data-theme="light"] .bottom-sheet .trip-planner-card {
+  background-color: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 [data-theme="light"] .trip-planner-title {
@@ -4206,4 +4348,400 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   text-overflow: ellipsis;
   max-width: 260px;
   display: inline-block;
+}
+
+/* Favorites Strip & Station Arrivals Actions */
+.favorites-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  min-height: 0;
+  padding: 2px 0 8px;
+  scrollbar-width: none;
+}
+
+.favorites-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.favorite-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 179, 0, 0.35);
+  background: rgba(255, 179, 0, 0.12);
+  color: var(--text-primary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.favorite-chip:hover {
+  background: rgba(255, 179, 0, 0.22);
+  border-color: rgba(255, 179, 0, 0.55);
+}
+
+.favorite-chip-label {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.station-arrivals-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.station-arrivals-directions-btn {
+  appearance: none;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: none;
+  background: #FFB300;
+  color: #111116;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.station-arrivals-directions-btn:hover {
+  opacity: 0.92;
+}
+
+.station-arrivals-fav-btn {
+  appearance: none;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.station-arrivals-fav-btn.active {
+  color: #FFB300;
+  border-color: rgba(255, 179, 0, 0.5);
+  background: rgba(255, 179, 0, 0.14);
+}
+
+/* Route Comparison Header Actions & Go CTA */
+.ranked-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.route-go-btn {
+  appearance: none;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 10px;
+  border: none;
+  background: #FFB300;
+  color: #111116;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: transform 0.1s ease, opacity 0.15s ease;
+}
+
+.route-go-btn:hover {
+  opacity: 0.92;
+}
+
+.route-go-btn:active {
+  transform: scale(0.97);
+}
+
+/* Live Go Turn-by-Turn View */
+.live-go-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.live-go-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.live-go-header-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.live-go-eta-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.live-go-remaining {
+  font-family: var(--font-mono);
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.1;
+}
+
+.live-go-eta {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.live-go-route-summary {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.live-go-end-btn {
+  appearance: none;
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.14);
+  color: #ef4444;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.live-go-end-btn:hover {
+  background: rgba(239, 68, 68, 0.22);
+}
+
+.live-go-active-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+.live-go-active-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.live-go-active-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.live-go-mode-badge {
+  flex-shrink: 0;
+  padding-top: 2px;
+}
+
+.live-go-street-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(255, 179, 0, 0.18);
+  font-size: 0.9rem;
+}
+
+.live-go-active-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.live-go-eyebrow {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.live-go-instruction {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+
+.live-go-meta {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.live-go-active-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex-shrink: 0;
+}
+
+.live-go-leg-mins {
+  font-family: var(--font-mono);
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.live-go-leg-clock {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.live-go-subcard {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.live-go-dock-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.live-go-dock-info strong {
+  color: var(--text-primary);
+}
+
+.live-go-advisory-warn {
+  color: #f59e0b;
+  font-weight: 600;
+}
+
+.live-go-advisory-note {
+  color: var(--text-secondary);
+}
+
+.live-go-turns-section {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.live-go-turn-current {
+  border-color: rgba(255, 179, 0, 0.55);
+  background: rgba(255, 179, 0, 0.14);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.live-go-station-jump {
+  padding-top: 4px;
+}
+
+.live-go-station-link {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent-sky);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.live-go-station-link:hover {
+  text-decoration: underline;
+}
+
+.live-go-leg-rail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  min-height: 0;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.live-go-leg-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.live-go-leg-chip {
+  appearance: none;
+  min-height: 34px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.live-go-leg-chip.active {
+  background: #FFB300;
+  border-color: #FFB300;
+  color: #111116;
+}
+
+.live-go-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.live-go-ctrl-btn {
+  appearance: none;
+  min-height: 42px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.live-go-ctrl-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.live-go-ctrl-primary {
+  background: #FFB300;
+  border-color: #FFB300;
+  color: #111116;
+  font-weight: 700;
 }

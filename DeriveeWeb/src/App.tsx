@@ -14,6 +14,12 @@ import { StationArrivals } from './components/StationArrivals';
 import type { InstalledPackState } from './types/pack';
 import type { StreetLegSpec } from './types/streetRouting';
 import { isPackDismissed, setPackDismissed } from './utils/opfs';
+import {
+  loadFavorites,
+  persistFavorites,
+  toggleFavoriteItem,
+  type SavedFavorite,
+} from './utils/favorites';
 import { useTheme } from './hooks/useTheme';
 import type { Map } from 'maplibre-gl';
 
@@ -30,9 +36,23 @@ export function App() {
   const [activeStreetLegs, setActiveStreetLegs] = useState<StreetLegSpec[]>([]);
   const [pinPickTarget, setPinPickTarget] = useState<'origin' | 'dest' | null>(null);
   const [pickedMapPoint, setPickedMapPoint] = useState<PickedMapPoint | null>(null);
-  const [sheetDetent, setSheetDetent] = useState<number>(15);
+  const [sheetDetent, setSheetDetent] = useState<number>(50);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [selectedStation, setSelectedStation] = useState<{ id: string; name: string } | null>(null);
+  const [favorites, setFavorites] = useState<SavedFavorite[]>(() => loadFavorites());
+  const [requestedStationDest, setRequestedStationDest] = useState<{
+    id: string;
+    name: string;
+    ts: number;
+  } | null>(null);
+
+  const handleToggleFavorite = (item: SavedFavorite) => {
+    setFavorites((prev) => {
+      const next = toggleFavoriteItem(prev, item);
+      persistFavorites(next);
+      return next;
+    });
+  };
 
   // Manual update check: fetch index.html, compare bundle hash with running version.
   // Returns true if an update is available (and shows the toast).
@@ -157,6 +177,30 @@ export function App() {
           stationId={selectedStation.id}
           stationName={selectedStation.name}
           onClose={() => setSelectedStation(null)}
+          isFavorite={favorites.some(
+            (f) =>
+              f.id === `station:${selectedStation.id}` ||
+              f.name.toLowerCase() === selectedStation.name.toLowerCase()
+          )}
+          onToggleFavorite={() =>
+            handleToggleFavorite({
+              id: `station:${selectedStation.id}`,
+              kind: 'stop',
+              name: selectedStation.name,
+              subtitle: 'Subway Station',
+              lat: 0,
+              lng: 0,
+            })
+          }
+          onDirectionsToStation={() => {
+            setRequestedStationDest({
+              id: selectedStation.id,
+              name: selectedStation.name,
+              ts: Date.now(),
+            });
+            setSelectedStation(null);
+            setSheetDetent((prev) => (prev < 50 ? 50 : prev));
+          }}
         />
       )}
 
@@ -170,7 +214,7 @@ export function App() {
       <BottomSheet
         isOpen={true}
         detents={[15, 50, 90]}
-        defaultDetent={15}
+        defaultDetent={50}
         activeDetent={sheetDetent}
         onDetentChange={setSheetDetent}
         theme={theme}
@@ -179,7 +223,7 @@ export function App() {
         <PackInstaller
           onPackStateChange={setPackState}
           isOnline={isOnline}
-          isDismissed={packDismissed}
+          isDismissed={packExpanded ? false : packDismissed}
           isExpanded={packExpanded}
           onDismiss={handleDismissPack}
           onToggleExpand={handleToggleExpandPack}
@@ -188,6 +232,11 @@ export function App() {
         {Boolean(packState?.isInstalled) && (
           <TripPlanner
             isInstalled={true}
+            isOnline={isOnline}
+            favorites={favorites}
+            onToggleFavorite={handleToggleFavorite}
+            requestedStationDestination={requestedStationDest}
+            onInspectStation={(station) => setSelectedStation(station)}
             onFocusedRouteIdChange={setFocusedRouteId}
             onStreetLegsChange={setActiveStreetLegs}
             pinPickTarget={pinPickTarget}

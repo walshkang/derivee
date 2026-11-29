@@ -50,8 +50,15 @@ import type { CityPickerState } from '../types/cityPicker';
 import { reduceCityPickerState, fetchCitiesManifest } from '../utils/cityPicker';
 import type { WorkerToMainMessage } from '../types/pack';
 import { LegDetailView } from './LegDetailView';
+import { LiveGoView } from './LiveGoView';
 import type { TransitLegDisplay } from '../utils/itineraryDisplay';
 import type { JourneyHighlightState } from './TransitOverlays';
+import {
+  endpointToFavorite,
+  favoriteToEndpoint,
+  isFavoriteEndpoint,
+  type SavedFavorite,
+} from '../utils/favorites';
 
 export interface PickedMapPoint {
   target: 'origin' | 'dest';
@@ -62,6 +69,11 @@ export interface PickedMapPoint {
 
 interface TripPlannerProps {
   isInstalled: boolean;
+  isOnline?: boolean;
+  favorites?: SavedFavorite[];
+  onToggleFavorite?: (item: SavedFavorite) => void;
+  requestedStationDestination?: { id: string; name: string; ts: number } | null;
+  onInspectStation?: (station: { id: string; name: string }) => void;
   onRoutesFound?: () => void;
   onFocusedRouteIdChange?: (routeId: string | null) => void;
   onSelectLeg?: (
@@ -76,6 +88,11 @@ interface TripPlannerProps {
 
 export function TripPlanner({
   isInstalled,
+  isOnline = true,
+  favorites = [],
+  onToggleFavorite,
+  requestedStationDestination = null,
+  onInspectStation,
   onRoutesFound,
   onFocusedRouteIdChange,
   onSelectLeg,
@@ -164,6 +181,7 @@ export function TripPlanner({
   const [originGeoSuggestions, setOriginGeoSuggestions] = useState<PlaceGeocodeItem[]>([]);
   const [destGeoSuggestions, setDestGeoSuggestions] = useState<PlaceGeocodeItem[]>([]);
   const [reliabilitySummary, setReliabilitySummary] = useState<DeltaReliabilitySummary | null>(null);
+  const [activeGoItinerary, setActiveGoItinerary] = useState<MultimodalItinerary | null>(null);
 
 
   const originContainerRef = useRef<HTMLDivElement | null>(null);
@@ -583,6 +601,7 @@ export function TripPlanner({
     setSelectedLeg(null);
     setSelectedLegCoach(null);
     setSelectedStreetLeg(null);
+    setActiveGoItinerary(null);
     onStreetLegsChange?.([]);
     onFocusedRouteIdChange?.(null);
     onSelectLeg?.(null);
@@ -975,6 +994,71 @@ export function TripPlanner({
     onStreetLegsChange?.(collectActiveStreetLegs(active));
   }, [hydratedItineraries, selectedItineraryId]);
 
+  const resolveStopByFavoriteOrStation = (
+    stationId?: string,
+    stopId?: number,
+    name?: string
+  ): StopItem | undefined => {
+    if (stopId !== undefined && stopsMap.has(stopId)) return stopsMap.get(stopId);
+    if (stationId) {
+      const bareId = stationId.replace(/^station:/, '');
+      const byGtfs = stops.find((s) => s.gtfs_id === bareId || s.gtfs_id === stationId);
+      if (byGtfs) return byGtfs;
+    }
+    if (name) {
+      const lower = name.trim().toLowerCase();
+      return stops.find((s) => s.name.toLowerCase() === lower);
+    }
+    return undefined;
+  };
+
+  useEffect(() => {
+    if (!requestedStationDestination) return;
+    const matched = resolveStopByFavoriteOrStation(
+      requestedStationDestination.id,
+      undefined,
+      requestedStationDestination.name
+    );
+    if (matched) {
+      handleSelectDest(matched);
+      return;
+    }
+    setActiveGoItinerary(null);
+    setDestInput(requestedStationDestination.name);
+  }, [requestedStationDestination?.ts, stops.length]);
+
+  const handleApplyFavorite = (fav: SavedFavorite) => {
+    const matched = resolveStopByFavoriteOrStation(fav.id, fav.stopId, fav.name);
+    if (matched) {
+      handleSelectDest(matched);
+      return;
+    }
+    setSelectedDest(null);
+    setDestEndpoint(favoriteToEndpoint(fav));
+    setDestInput(fav.name);
+    setShowDestDropdown(false);
+    resetRoutes();
+  };
+
+  const isDestFavorite = isFavoriteEndpoint(favorites, activeDestEndpoint);
+
+  if (activeGoItinerary) {
+    return (
+      <div class="trip-planner-card">
+        <LiveGoView
+          itinerary={activeGoItinerary}
+          originName={originInput || activeOriginEndpoint?.label || 'Origin'}
+          destinationName={destInput || activeDestEndpoint?.label || 'Destination'}
+          stopsMap={engineStopsMap}
+          routesMap={routesMap}
+          patternsMap={patterns}
+          isOffline={!isOnline}
+          onEndTrip={() => setActiveGoItinerary(null)}
+          onInspectStation={onInspectStation}
+        />
+      </div>
+    );
+  }
 
   return (
     <div class="trip-planner-card">
@@ -1015,6 +1099,24 @@ export function TripPlanner({
         onSelectCity={handleSelectCity}
         onRetry={loadCities}
       />
+
+      {/* Saved Favorites Strip (1-tap destination shortcut) */}
+      {favorites.length > 0 && (
+        <div class="favorites-bar" aria-label="Saved favorites">
+          {favorites.map((fav) => (
+            <button
+              key={fav.id}
+              type="button"
+              class="favorite-chip"
+              onClick={() => handleApplyFavorite(fav)}
+              title={`Directions to ${fav.name}`}
+            >
+              <span aria-hidden="true">★</span>
+              <span class="favorite-chip-label">{fav.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Origin & Destination Inputs */}
       {/* Mode filter pills: Subway active for MVP, Bus disabled. Bike is a supplement toggle. */}
@@ -1223,6 +1325,19 @@ export function TripPlanner({
                 {pinPickTarget === 'dest' ? 'Tap map...' : '📌 Pick on map'}
               </button>
             )}
+            {onToggleFavorite && activeDestEndpoint && activeDestEndpoint.kind !== 'gps' && (
+              <button
+                type="button"
+                class={`endpoint-action-chip dest-save-btn ${isDestFavorite ? 'endpoint-action-chip-active' : ''}`}
+                aria-pressed={isDestFavorite}
+                onClick={() => {
+                  const fav = endpointToFavorite(activeDestEndpoint, engineStopsMap);
+                  if (fav) onToggleFavorite(fav);
+                }}
+              >
+                {isDestFavorite ? '★ Saved' : '☆ Save Place'}
+              </button>
+            )}
           </div>
 
           {showDestDropdown &&
@@ -1419,6 +1534,11 @@ export function TripPlanner({
             patternsMap={patterns}
             onSelectLeg={handleSelectLeg}
             onSelectStreetLeg={handleSelectStreetLeg}
+            onStartGo={(it) => {
+              setSelectedItineraryId(it.id);
+              onStreetLegsChange?.(collectActiveStreetLegs(it));
+              setActiveGoItinerary(it);
+            }}
           />
         </>
       )}

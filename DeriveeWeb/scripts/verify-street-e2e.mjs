@@ -390,6 +390,57 @@ async function run() {
     const stepCount = await page.locator('.street-steps-list .street-step-row').count();
     assert.ok(stepCount >= 1, 'Expected Turn-by-Turn Steps rows when expanded');
     console.log(`[E2E] Expanded Turn-by-Turn Steps accordion (${stepCount} step rows)`);
+    await page.getByRole('button', { name: /Back to routes/i }).click();
+
+    // 7. Save Place Favorite chip & Live Go Mode step navigation
+    const saveBtn = page.locator('.dest-save-btn');
+    if ((await saveBtn.count()) > 0) {
+      await saveBtn.click();
+      await page.waitForSelector('.favorites-bar .favorite-chip', { timeout: 3_000 });
+      console.log('[E2E] Saved favorite chip rendered cleanly');
+    }
+
+    const goBtn = page.locator('[data-testid="route-go-btn"]').first();
+    await goBtn.click();
+    await page.waitForSelector('[data-testid="live-go-view"]', { timeout: 5_000 });
+    await page.getByRole('button', { name: /Next Step/i }).click();
+    await page.getByRole('button', { name: /End live trip/i }).click();
+    await page.waitForSelector('.itinerary-ranked-card', { timeout: 5_000 });
+    console.log('[E2E] Verified Live Go Mode launch -> Next Step -> End Trip');
+
+    // 8. Verify BottomSheet Maximize & Minimize controls on Mobile + Desktop Floating Sidebar
+    const maxBtn = page.locator('[data-testid="sheet-maximize-btn"]');
+    const minBtn = page.locator('[data-testid="sheet-collapse-btn"]');
+    await maxBtn.click();
+    await page.waitForFunction(
+      () => document.querySelector('.bottom-sheet')?.getAttribute('data-detent') === '90',
+      null,
+      { timeout: 3_000 }
+    );
+    await minBtn.click();
+    await page.waitForFunction(
+      () => document.querySelector('.bottom-sheet')?.getAttribute('data-detent') === '15',
+      null,
+      { timeout: 3_000 }
+    );
+    await minBtn.click(); // restore back to 50
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(250);
+    const sidebarBox = await page.locator('.bottom-sheet').boundingBox();
+    assert.ok(sidebarBox && sidebarBox.width >= 380 && sidebarBox.width <= 460, `Expected ~416px desktop sidebar, got ${sidebarBox?.width}`);
+    assert.ok(sidebarBox && sidebarBox.height >= 500, `Expected full-height desktop sidebar, got ${sidebarBox?.height}`);
+
+    await maxBtn.click();
+    await page.waitForTimeout(280);
+    const widenedBox = await page.locator('.bottom-sheet').boundingBox();
+    assert.ok(widenedBox && widenedBox.width >= 550, `Expected widened maximized desktop panel, got ${widenedBox?.width}`);
+
+    await minBtn.click();
+    await page.waitForTimeout(280);
+    const collapsedBox = await page.locator('.bottom-sheet').boundingBox();
+    assert.ok(collapsedBox && collapsedBox.height < 160, `Expected compact collapsed desktop bar, got ${collapsedBox?.height}`);
+    console.log('[E2E] Verified desktop floating sidebar + maximize/collapse toggles');
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.join('; ')}`);
     console.log('[E2E] PASSED: All headless Chrome street routing + Citi Bike + ENE outage assertions passed!');

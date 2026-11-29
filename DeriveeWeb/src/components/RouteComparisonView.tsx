@@ -50,6 +50,7 @@ interface RouteComparisonViewProps {
   patternsMap?: RoutePatternEntry[] | null;
   onSelectLeg?: (leg: TransitLegDisplay, coach?: LegBoardingCoach | null) => void;
   onSelectStreetLeg?: (leg: StreetLegSpec) => void;
+  onStartGo?: (itinerary: MultimodalItinerary) => void;
 }
 
 export function RouteComparisonView({
@@ -67,6 +68,7 @@ export function RouteComparisonView({
   patternsMap,
   onSelectLeg,
   onSelectStreetLeg,
+  onStartGo,
 }: RouteComparisonViewProps) {
   const effectiveCards: RankedItinerary[] =
     multimodalItineraries && multimodalItineraries.length > 0
@@ -321,9 +323,25 @@ export function RouteComparisonView({
                   )}
                 </div>
 
-                <div class="ranked-arrival-block">
-                  <span class="arrival-label">Arrive at</span>
-                  <span class="arrival-time-hero">{formatArrivalTime(card.arrivalTime)}</span>
+                <div class="ranked-header-actions">
+                  <div class="ranked-arrival-block">
+                    <span class="arrival-label">Arrive at</span>
+                    <span class="arrival-time-hero">{formatArrivalTime(card.arrivalTime)}</span>
+                  </div>
+                  {mm && onStartGo && (
+                    <button
+                      type="button"
+                      class="route-go-btn"
+                      data-testid="route-go-btn"
+                      aria-label={`Start live trip for route ${idx + 1}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onStartGo(mm);
+                      }}
+                    >
+                      Go
+                    </button>
+                  )}
                 </div>
               </div>
 
