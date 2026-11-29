@@ -110,6 +110,7 @@ export type MultimodalParetoTag =
   | 'Direct Walk'
   | 'Fastest'
   | 'Fewest Transfers'
+  | 'Less Walking'
   | 'Citi Bike'
   | 'E-Bike';
 

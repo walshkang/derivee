@@ -165,6 +165,8 @@ export interface BuildBikeCandidatesParams {
   stopsMap: Map<number, StopItem>;
   destCandidates: Array<{ stop_id: number; distance_meters: number; walk_duration_sec: number }>;
   avoidStairs?: boolean;
+  baseFlags?: number;
+  getTimetableIndex?: (stop: StopItem) => number;
   worker?: RoutingWorkerLike | null;
 }
 
@@ -184,8 +186,16 @@ export async function buildBikeCandidates(
     stopsMap,
     destCandidates,
     avoidStairs,
+    baseFlags = 0,
+    getTimetableIndex,
     worker,
   } = params;
+
+  const toEngineStopId = (id: number): number => {
+    const st = stopsMap.get(id);
+    if (st && getTimetableIndex) return getTimetableIndex(st);
+    return id;
+  };
 
   if (!bikeDocks || bikeDocks.length === 0) return [];
 
@@ -415,9 +425,10 @@ export async function buildBikeCandidates(
 
       const { fastest } = await executeDualProfileRouting(
         worker,
-        hub.station.id,
-        targetDest.stop_id,
-        bikeLeg.arrivalTime
+        toEngineStopId(hub.station.id),
+        toEngineStopId(targetDest.stop_id),
+        bikeLeg.arrivalTime,
+        { baseFlags }
       );
       if (!fastest || fastest.length === 0) continue;
 

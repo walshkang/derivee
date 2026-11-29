@@ -15,6 +15,7 @@ import {
   type RoutingWorkerLike,
 } from './routeComparison.ts';
 import {
+  ROUTING_FLAG_ALLOW_BUS,
   ROUTING_FLAG_NONE,
   ROUTING_FLAG_WHEELCHAIR_ACCESSIBLE,
   type RouteItem,
@@ -119,6 +120,7 @@ export async function findCandidateStopsAsync(
   const maxRadius = options?.maxRadiusMeters ?? 1200;
   const maxResults = options?.maxResults ?? 3;
   const flags = options?.flags ?? ROUTING_FLAG_NONE;
+  const allowBus = (flags & ROUTING_FLAG_ALLOW_BUS) !== 0;
   const timeoutMs = options?.timeoutMs ?? 2500;
 
   let workerCandidates: CandidateStopItem[] = [];
@@ -160,10 +162,11 @@ export async function findCandidateStopsAsync(
   }
 
   const origin = { lat, lng: lon };
-  // Filter WASM results for hard water barriers & enrich coordinates if needed
+  // Filter WASM results for mode gating & hard water barriers & enrich coordinates if needed
   const validWasm = workerCandidates
     .filter((c) => {
       const st = stopsMap.get(c.stop_id);
+      if (!allowBus && st?.t === 'b') return false;
       const coord = st
         ? { lat: st.lat, lng: st.lon }
         : { lat: c.latitude, lng: c.longitude };
@@ -178,6 +181,7 @@ export async function findCandidateStopsAsync(
   // Fallback spatial scan over stops.json (used when walk_graph isn't loaded or outside graph edge)
   const dedupedByName = new Map<string, CandidateStopItem & { scoreDist: number }>();
   for (const s of stops) {
+    if (!allowBus && s.t === 'b') continue;
     const coord = { lat: s.lat, lng: s.lon };
     if (segmentsCrossBarrier(origin, coord).blocked) continue;
     const d = estimateStreetDistanceMeters(origin, coord);
@@ -297,12 +301,17 @@ export interface PlanMultimodalParams {
   departureTimestamp: number;
   stops: StopItem[];
   stopsMap: Map<number, StopItem>;
+  /** Stops keyed by engine timetable index when stops.json IDs differ from timetable indices */
+  engineStopsMap?: Map<number, StopItem>;
+  getTimetableIndex?: (stop: StopItem) => number;
   routesMap?: Map<string, RouteItem>;
   patternsMap?: RoutePatternEntry[] | null;
   reliabilitySummary?: DeltaReliabilitySummary | null;
   bikeDocks?: BikeDock[];
   outages?: EquipmentOutage[];
   avoidStairs?: boolean;
+  allowBus?: boolean;
+  includeLessWalking?: boolean;
   activeSortProfile?: RoutingProfile;
   maxWalkAccessMeters?: number;
 }
@@ -311,6 +320,7 @@ export interface PlanMultimodalResult {
   itineraries: MultimodalItinerary[];
   fastestSegments: RoutingSegment[] | null;
   fewestTransfersSegments: RoutingSegment[] | null;
+  lessWalkingSegments: RoutingSegment[] | null;
   originCandidates: CandidateStopItem[];
   destCandidates: CandidateStopItem[];
 }
@@ -325,19 +335,35 @@ export async function planMultimodalRoutes(
     departureTimestamp,
     stops,
     stopsMap,
+    engineStopsMap,
+    getTimetableIndex,
     routesMap,
     patternsMap,
     reliabilitySummary,
     bikeDocks = [],
     outages = [],
     avoidStairs = false,
+    allowBus = false,
+    includeLessWalking = false,
     activeSortProfile = 'fastest',
     maxWalkAccessMeters = 1200,
   } = params;
 
+  const displayStopsMap =
+    engineStopsMap && engineStopsMap.size > 0 ? engineStopsMap : stopsMap;
+  const toEngineStopId = (candidateId: number): number => {
+    const stopItem = stopsMap.get(candidateId);
+    if (stopItem && getTimetableIndex) {
+      return getTimetableIndex(stopItem);
+    }
+    return candidateId;
+  };
+
   const accessFlags = avoidStairs
     ? ROUTING_FLAG_WHEELCHAIR_ACCESSIBLE
     : ROUTING_FLAG_NONE;
+  const routingFlags =
+    accessFlags | (allowBus ? ROUTING_FLAG_ALLOW_BUS : ROUTING_FLAG_NONE);
 
   const originCandidates: CandidateStopItem[] =
     origin.kind === 'stop' && origin.stopId !== undefined
@@ -426,7 +452,7 @@ export async function planMultimodalRoutes(
     });
   }
 
-  // 2. Sequential WASM RAPTOR queries over top candidate pairs (limit to 4 pairs for speed)
+  // 2. WASM RAPTOR queries over top candidate pairs (limit to 4 pairs for speed)
   const pairs: Array<{ orig: CandidateStopItem; dst: CandidateStopItem }> = [];
   for (const orig of originCandidates.slice(0, 2)) {
     for (const dst of destCandidates.slice(0, 2)) {
@@ -440,9 +466,11 @@ export async function planMultimodalRoutes(
     }
   }
 
+  let bestLessWalkSegs: RoutingSegment[] | null = null;
+
   for (const { orig, dst } of pairs.slice(0, 4)) {
-    const origStop = stopsMap.get(orig.stop_id);
-    const dstStop = stopsMap.get(dst.stop_id);
+    const origStop = stopsMap.get(orig.stop_id) ?? displayStopsMap.get(orig.stop_id);
+    const dstStop = stopsMap.get(dst.stop_id) ?? displayStopsMap.get(dst.stop_id);
 
     let accessLeg: StreetLegSpec | undefined;
     if (origin.kind !== 'stop' || origin.stopId !== orig.stop_id) {
@@ -472,12 +500,16 @@ export async function planMultimodalRoutes(
       ? accessLeg.arrivalTime
       : departureTimestamp;
 
-    const { fastest, fewestTransfers } = await executeDualProfileRouting(
+    const { fastest, fewestTransfers, lessWalking } = await executeDualProfileRouting(
       worker,
-      orig.stop_id,
-      dst.stop_id,
+      toEngineStopId(orig.stop_id),
+      toEngineStopId(dst.stop_id),
       transitDepTimestamp,
-      { baseFlags: accessFlags }
+      {
+        baseFlags: routingFlags,
+        parallel: includeLessWalking,
+        includeLessWalking,
+      }
     );
 
     const buildTransitCard = (
@@ -512,7 +544,11 @@ export async function planMultimodalRoutes(
         egressLeg = builtEgress;
       }
 
-      const transferStreetLegs = hydrateTransferStreetLegs(segs, stopsMap, avoidStairs);
+      const transferStreetLegs = hydrateTransferStreetLegs(
+        segs,
+        displayStopsMap,
+        avoidStairs
+      );
       const arr = egressLeg ? egressLeg.arrivalTime : lastSeg.arrival_time;
       const dep = accessLeg ? accessLeg.departureTime : segs[0].departure_time;
       const durationSeconds = Math.max(60, arr - dep);
@@ -529,7 +565,7 @@ export async function planMultimodalRoutes(
 
       const coaching = computeItineraryCoaching({
         segments: segs,
-        stopsMap,
+        stopsMap: displayStopsMap,
         patternsMap,
         routesMap,
         destinationCoord: { lat: destination.lat, lng: destination.lng },
@@ -539,7 +575,12 @@ export async function planMultimodalRoutes(
         id: `${isDeduped ? 'itinerary-optimal-deduped' : `itinerary-${profile}`}-${orig.stop_id}-${dst.stop_id}`,
         profile,
         profiles,
-        paretoTag: profile === 'fewest_transfers' ? 'Fewest Transfers' : 'Fastest',
+        paretoTag:
+          profile === 'fewest_transfers'
+            ? 'Fewest Transfers'
+            : profile === 'less_walking'
+              ? 'Less Walking'
+              : 'Fastest',
         segments: segs,
         accessLeg,
         egressLeg,
@@ -554,9 +595,14 @@ export async function planMultimodalRoutes(
         totalBikeMinutes: 0,
         usesBikeShare: false,
         hydrationState: 'heuristic',
-        accessibilityWarnings: findOutagesForItinerary(segs, stopsMap, outages, {
-          includeEscalators: avoidStairs,
-        }),
+        accessibilityWarnings: findOutagesForItinerary(
+          segs,
+          displayStopsMap,
+          outages,
+          {
+            includeEscalators: avoidStairs,
+          }
+        ),
         boardingCoachByLegIndex: coaching.byLegIndex,
         boardingHeadline: coaching.headline,
       };
@@ -566,9 +612,11 @@ export async function planMultimodalRoutes(
 
     const hasF = fastest.length > 0;
     const hasT = fewestTransfers.length > 0;
+    const hasW = lessWalking.length > 0;
 
     if (hasF && !bestFastestSegs) bestFastestSegs = fastest;
     if (hasT && !bestFewestSegs) bestFewestSegs = fewestTransfers;
+    if (hasW && !bestLessWalkSegs) bestLessWalkSegs = lessWalking;
 
     if (hasF && hasT && areItinerariesIdentical(fastest, fewestTransfers)) {
       const card = buildTransitCard(
@@ -592,6 +640,14 @@ export async function planMultimodalRoutes(
         );
         if (c2) collected.push(c2);
       }
+    }
+    if (
+      hasW &&
+      !areItinerariesIdentical(lessWalking, fastest) &&
+      !areItinerariesIdentical(lessWalking, fewestTransfers)
+    ) {
+      const c3 = buildTransitCard(lessWalking, 'less_walking', ['less_walking'], false);
+      if (c3) collected.push(c3);
     }
   }
 
@@ -649,9 +705,11 @@ export async function planMultimodalRoutes(
         departureTimestamp,
         bikeDocks,
         stops,
-        stopsMap,
+        stopsMap: displayStopsMap,
         destCandidates,
         avoidStairs,
+        baseFlags: routingFlags,
+        getTimetableIndex,
         worker,
       });
       bikeCards = rawBikes.map((c) => {
@@ -659,7 +717,7 @@ export async function planMultimodalRoutes(
         if (withRel.segments.length === 0) return withRel;
         const coaching = computeItineraryCoaching({
           segments: withRel.segments,
-          stopsMap,
+          stopsMap: displayStopsMap,
           patternsMap,
           routesMap,
           destinationCoord: { lat: destination.lat, lng: destination.lng },
@@ -683,6 +741,7 @@ export async function planMultimodalRoutes(
     itineraries: combined.slice(0, 5),
     fastestSegments: bestFastestSegs,
     fewestTransfersSegments: bestFewestSegs,
+    lessWalkingSegments: bestLessWalkSegs,
     originCandidates,
     destCandidates,
   };

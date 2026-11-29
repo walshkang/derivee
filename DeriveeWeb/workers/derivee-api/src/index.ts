@@ -226,6 +226,59 @@ export default {
       }
     }
 
+    // 2.6 Bike-share status: GET /api/bikeshare/status (GBFS station_status proxy)
+    if (url.pathname === '/api/bikeshare/status' && request.method === 'GET') {
+      try {
+        const resp = await fetch('https://gbfs.lyft.com/gbfs/2.3/bkn/en/station_status.json', {
+          headers: { 'User-Agent': 'Derivee/1.0' },
+        });
+        if (!resp.ok) {
+          return jsonResponse({ error: 'gbfs_unavailable' }, 503, origin);
+        }
+        const data = await resp.json();
+        // Pass through with short cache (GBFS TTL is 60s)
+        return jsonResponse(data, 200, origin, {
+          'Cache-Control': 'public, max-age=30, stale-while-revalidate=30',
+        });
+      } catch (err: any) {
+        console.warn('[BikeShare] GBFS fetch failed:', err?.message || err);
+        return jsonResponse({ error: 'gbfs_unavailable' }, 503, origin);
+      }
+    }
+
+    // 2.7 Geocode: GET /api/geocode?q=... (Nominatim proxy)
+    // Browser can't reach Nominatim directly (egress proxy blocks Chromium),
+    // so the worker proxies it. Also gives us rate limiting + caching.
+    if (url.pathname === '/api/geocode' && request.method === 'GET') {
+      const q = url.searchParams.get('q');
+      if (!q || q.trim().length < 2) {
+        return jsonResponse({ error: 'missing_query' }, 400, origin);
+      }
+      try {
+        const nominatimUrl = `https://nominatim.openstreetmap.org/search?${new URLSearchParams({
+          q: q.trim(),
+          format: 'json',
+          limit: '5',
+          countrycodes: 'us',
+          viewbox: '-74.3,40.9,-73.6,40.5', // NYC metro
+          bounded: '1',
+        })}`;
+        const resp = await fetch(nominatimUrl, {
+          headers: { 'User-Agent': 'Derivee/1.0 (transit routing)' },
+        });
+        if (!resp.ok) {
+          return jsonResponse({ error: 'geocode_unavailable' }, 503, origin);
+        }
+        const data = await resp.json();
+        return jsonResponse(data, 200, origin, {
+          'Cache-Control': 'public, max-age=3600', // Places don't move
+        });
+      } catch (err: any) {
+        console.warn('[Geocode] Nominatim fetch failed:', err?.message || err);
+        return jsonResponse({ error: 'geocode_unavailable' }, 503, origin);
+      }
+    }
+
     // 3. Authenticated session check: GET /api/me
     if (url.pathname === '/api/me' && request.method === 'GET') {
       const userEmail =
@@ -242,11 +295,17 @@ export default {
     // 3.5 Pack info route: GET /api/pack-info
     if (url.pathname === '/api/pack-info' && request.method === 'GET') {
       const city = url.searchParams.get('city') || 'nyc';
-      const packKey = `city-${city}.pack.zst`;
-      const versionKey = `city-${city}.version.json`;
+      const requestedVersion = url.searchParams.get('v');
+      let packKey = requestedVersion ? `city-${city}-v${requestedVersion}.pack.zst` : `city-${city}.pack.zst`;
+      let versionKey = requestedVersion ? `city-${city}-v${requestedVersion}.version.json` : `city-${city}.version.json`;
 
       // Read pack object metadata without downloading pack body
-      const packObj = await env.PACK.head(packKey);
+      let packObj = await env.PACK.head(packKey);
+      if (!packObj && !requestedVersion && city === 'nyc') {
+        packKey = `city-${city}-v8.pack.zst`;
+        versionKey = `city-${city}-v8.version.json`;
+        packObj = await env.PACK.head(packKey);
+      }
       if (!packObj) {
         return jsonResponse({ error: 'not_found' }, 404, origin);
       }
@@ -316,11 +375,18 @@ export default {
         }
       }
 
+      // Optional version pin: ?v=8 serves city-nyc-v8.pack.zst.
+      // Without it, serves city-{city}.pack.zst (with nyc fallback to v8 if unversioned absent).
       const city = url.searchParams.get('city') || 'nyc';
-      const key = `city-${city}.pack.zst`;
+      const v = url.searchParams.get('v');
+      let key = v ? `city-${city}-v${v}.pack.zst` : `city-${city}.pack.zst`;
 
       // Fetch pack object from R2
-      const obj = await env.PACK.get(key);
+      let obj = await env.PACK.get(key);
+      if (!obj && !v && city === 'nyc') {
+        key = `city-${city}-v8.pack.zst`;
+        obj = await env.PACK.get(key);
+      }
       if (!obj) {
         return jsonResponse({ error: 'not_found' }, 404, origin);
       }

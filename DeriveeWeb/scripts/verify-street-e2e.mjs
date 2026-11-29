@@ -202,7 +202,9 @@ async function run() {
           }
           if (msg.type === 'FIND_STOPS') {
             const stops = await this._ensureStops();
+            const allowBus = ((msg.flags || 0) & 8) !== 0;
             const scored = stops
+              .filter((s) => (allowBus ? true : s.t !== 'b'))
               .map((s) => {
                 const dLat = (s.lat - msg.lat) * 111320;
                 const dLon = (s.lon - msg.lon) * 84000;

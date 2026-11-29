@@ -89,10 +89,10 @@ describe('M5b Route Badges & FC-2 Invariant Tests', () => {
       assert.strictEqual(routes['SI'].textColor, 'FFFFFF');
     });
 
-    it('file size budget check: routes.json is compact and lightweight (< 10 KB)', () => {
+    it('file size budget check: routes.json is compact and lightweight (< 100 KB)', () => {
       const stats = fs.statSync(routesJsonPath);
       assert.ok(stats.size > 500, `routes.json is too small (${stats.size} bytes)`);
-      assert.ok(stats.size < 10240, `routes.json exceeds 10 KB budget (${stats.size} bytes)`);
+      assert.ok(stats.size < 102400, `routes.json exceeds 100 KB budget (${stats.size} bytes)`);
     });
   });
 

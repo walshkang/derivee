@@ -18,8 +18,9 @@ def main():
     db_candidates = [
         sys.argv[1] if len(sys.argv) > 1 else None,
         os.environ.get('TRANSIT_SQLITE_PATH'),
-        '/home/hatch/workspace/derivee-audits/t1/transit.sqlite',
-        os.path.join(repo_root, '../derivee-audits/t1/transit.sqlite'),
+        # NOTE: no repo/audit fallbacks — the T1-era subway-only snapshot
+        # (derivee-audits/t1/transit.sqlite) silently clobbered production
+        # bus data on 2026-10-08. Pass the production sqlite explicitly.
         os.path.join(repo_root, 'transit.sqlite'),
     ]
     
@@ -39,17 +40,32 @@ def main():
     cur = conn.cursor()
 
     # Note: Sorting by stop_id ASC matches the exact index order in timetable.bin
-    cur.execute("SELECT stop_id, stop_name, stop_lat, stop_lon FROM stops ORDER BY stop_id ASC")
+    # Include routes and location_type for stop type classification
+    cur.execute("SELECT stop_id, stop_name, stop_lat, stop_lon, routes, location_type FROM stops ORDER BY stop_id ASC")
     rows = cur.fetchall()
 
+    # Build route_type lookup for classification
+    cur.execute("SELECT route_short_name, route_type FROM routes")
+    route_types = {r[0]: r[1] for r in cur.fetchall()}
+
     stops = []
-    for idx, (stop_id, name, lat, lon) in enumerate(rows):
+    for idx, (stop_id, name, lat, lon, routes_str, loc_type) in enumerate(rows):
+        # Classify: 's' = subway/rail station, 'b' = bus stop
+        # location_type=1 marks parent stations (their routes field is often empty)
+        stop_type = 'b'
+        if loc_type == 1:
+            stop_type = 's'
+        elif routes_str:
+            types = {route_types.get(r.strip()) for r in routes_str.split(',')}
+            if 1 in types or 2 in types:
+                stop_type = 's'
         stops.append({
             "id": idx,
             "name": name,
             "lat": round(lat, 6),
             "lon": round(lon, 6),
-            "gtfs_id": stop_id
+            "gtfs_id": stop_id,
+            "t": stop_type
         })
 
     conn.close()

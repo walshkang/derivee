@@ -6,6 +6,8 @@ export interface StopItem {
   lat: number;
   lon: number;
   gtfs_id?: string;
+  /** Stop type: 's' = subway station, 'r' = rail, 'b' = bus stop */
+  t?: string;
 }
 
 export interface RouteItem {
@@ -32,11 +34,13 @@ export interface RoutingSegment {
   is_transfer: boolean;
 }
 
-export type RoutingProfile = 'fastest' | 'fewest_transfers';
+export type RoutingProfile = 'fastest' | 'fewest_transfers' | 'less_walking';
 
 export const ROUTING_FLAG_NONE = 0;
 export const ROUTING_FLAG_WHEELCHAIR_ACCESSIBLE = 1; // 1 << 0
 export const ROUTING_FLAG_AVOID_TRANSFERS = 2; // 1 << 1
+export const ROUTING_FLAG_MINIMIZE_WALKING = 4; // 1 << 2
+export const ROUTING_FLAG_ALLOW_BUS = 8; // 1 << 3 (1B-Cpp)
 
 export interface RankedItinerary {
   id: string;

@@ -113,10 +113,6 @@ describe('Pointer-events Allowlist Dead-Selector Guard', () => {
       'Allowlist must include .trip-planner-card for TripPlanner pointer interaction'
     );
     assert.ok(
-      selectors.includes('.search-section'),
-      'Allowlist must include .search-section for SearchBar pointer interaction'
-    );
-    assert.ok(
       selectors.includes('.pack-installer-card'),
       'Allowlist must include .pack-installer-card for PackInstaller pointer interaction'
     );
@@ -171,7 +167,7 @@ describe('Pointer-events Allowlist Dead-Selector Guard', () => {
 
   it('regression: proves this test would have caught commit b30bc7e regression', () => {
     const b30bc7eSelectors = [
-      '.search-section',
+      '.trip-planner-card',
       '.pack-installer-container',
       '.pack-installer-card',
       '.itinerary-planner-card',

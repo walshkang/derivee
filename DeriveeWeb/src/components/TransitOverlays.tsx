@@ -12,10 +12,15 @@ import {
   STREET_LEGS_SOURCE_ID,
   STREET_LEGS_DASHED_LAYER_ID,
   STREET_LEGS_SOLID_LAYER_ID,
+  BIKE_DOCKS_SOURCE_ID,
+  BIKE_DOCKS_LAYER_ID,
   buildStationGeoJSON,
   getTransitLinesCasingLayerConfig,
   getTransitLinesLayerConfig,
   getTransitStationsLayerConfig,
+  getTransitBusStopsLayerConfig,
+  getBikeDocksLayerConfig,
+  TRANSIT_BUS_STOPS_LAYER_ID,
   escapeHtml,
   highlightRouteOnMap,
   clipRouteShapeToStops,
@@ -38,7 +43,7 @@ interface TransitOverlaysProps {
   map: MapLibreMap | null;
   slug?: string;
   isPackInstalled?: boolean;
-  onSelectStation?: (station: { id: number; name: string }) => void;
+  onSelectStation?: (station: { id: string; name: string }) => void;
   onPickMapPoint?: (point: { lat: number; lng: number }) => void;
   focusedRouteId?: string | null;
   journeyHighlight?: JourneyHighlightState | null;
@@ -56,7 +61,7 @@ export function TransitOverlays({
   activeStreetLegs = [],
 }: TransitOverlaysProps) {
   const [transitState, setTransitState] = useState<UIState>('ready');
-  const [selectedStation, setSelectedStation] = useState<{ id: number; name: string } | null>(null);
+  const [selectedStation, setSelectedStation] = useState<{ id: string; name: string } | null>(null);
   const popupRef = useRef<Popup | null>(null);
   const linesGeojsonRef = useRef<any>(null);
 
@@ -140,6 +145,44 @@ export function TransitOverlays({
             data: stationsGeojson as unknown as GeoJSON.GeoJSON,
           });
           map.addLayer(getTransitStationsLayerConfig());
+          // Bus stops: separate layer, only at street-level zoom
+          if (!map.getLayer(TRANSIT_BUS_STOPS_LAYER_ID)) {
+            map.addLayer(getTransitBusStopsLayerConfig());
+          }
+        }
+
+        // 2b. Bike dock source & layer (from bikestations.json in OPFS, if present)
+        if (!map.getSource(BIKE_DOCKS_SOURCE_ID)) {
+          try {
+            const root = await navigator.storage.getDirectory();
+            const cityDir = await root.getDirectoryHandle('nyc', { create: false });
+            const fileHandle = await cityDir.getFileHandle('bikestations.json');
+            const file = await fileHandle.getFile();
+            const text = await file.text();
+            const data = JSON.parse(text);
+            const stations = data.stations || [];
+            const geojson = {
+              type: 'FeatureCollection',
+              features: stations.map((s: any) => ({
+                type: 'Feature',
+                geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
+                properties: {
+                  id: s.station_id,
+                  name: s.name,
+                  capacity: s.capacity,
+                },
+              })),
+            };
+            map.addSource(BIKE_DOCKS_SOURCE_ID, {
+              type: 'geojson',
+              data: geojson as unknown as GeoJSON.GeoJSON,
+            });
+            if (!map.getLayer(BIKE_DOCKS_LAYER_ID)) {
+              map.addLayer(getBikeDocksLayerConfig());
+            }
+          } catch {
+            // bikestations.json not present (v5 pack) — skip silently
+          }
         }
 
         // 3. Tappable stations: select on click & display popup
@@ -147,7 +190,7 @@ export function TransitOverlays({
           if (!e.features || e.features.length === 0) return;
           const feat = e.features[0];
           const props = feat.properties || {};
-          const id = Number(props.id);
+          const id = String(props.id ?? '');
           const name = String(props.name || 'Station');
           const geom = feat.geometry as GeoJSON.Point;
           const coords = geom.coordinates.slice() as [number, number];
@@ -187,13 +230,85 @@ export function TransitOverlays({
           map.getCanvas().style.cursor = '';
         };
 
-        if (clickHandler) map.off('click', TRANSIT_STATIONS_LAYER_ID, clickHandler);
-        if (enterHandler) map.off('mouseenter', TRANSIT_STATIONS_LAYER_ID, enterHandler);
-        if (leaveHandler) map.off('mouseleave', TRANSIT_STATIONS_LAYER_ID, leaveHandler);
+        if (clickHandler) {
+          map.off('click', TRANSIT_STATIONS_LAYER_ID, clickHandler);
+          map.off('click', TRANSIT_BUS_STOPS_LAYER_ID, clickHandler);
+        }
+        if (enterHandler) {
+          map.off('mouseenter', TRANSIT_STATIONS_LAYER_ID, enterHandler);
+          map.off('mouseenter', TRANSIT_BUS_STOPS_LAYER_ID, enterHandler);
+        }
+        if (leaveHandler) {
+          map.off('mouseleave', TRANSIT_STATIONS_LAYER_ID, leaveHandler);
+          map.off('mouseleave', TRANSIT_BUS_STOPS_LAYER_ID, leaveHandler);
+        }
 
         map.on('click', TRANSIT_STATIONS_LAYER_ID, clickHandler);
+        map.on('click', TRANSIT_BUS_STOPS_LAYER_ID, clickHandler);
         map.on('mouseenter', TRANSIT_STATIONS_LAYER_ID, enterHandler);
+        map.on('mouseenter', TRANSIT_BUS_STOPS_LAYER_ID, enterHandler);
         map.on('mouseleave', TRANSIT_STATIONS_LAYER_ID, leaveHandler);
+        map.on('mouseleave', TRANSIT_BUS_STOPS_LAYER_ID, leaveHandler);
+
+        // Bike dock tap: show popup with name and capacity
+        // (Live availability via /api/bikeshare/status comes in follow-up)
+        const dockClickHandler = async (e: MapMouseEvent & { features?: MapGeoJSONFeature[] }) => {
+          if (!e.features || e.features.length === 0) return;
+          const feat = e.features[0];
+          const props = feat.properties || {};
+          const stationId = String(props.id || '');
+          const name = String(props.name || 'Bike Dock');
+          const geom = feat.geometry as GeoJSON.Point;
+          const coords = geom.coordinates.slice() as [number, number];
+
+          if (popupRef.current) {
+            popupRef.current.remove();
+          }
+
+          // Show loading popup immediately
+          const popup = new Popup({
+            closeButton: true,
+            closeOnClick: false,
+            offset: 8,
+            className: 'bike-dock-popup',
+          })
+            .setLngLat(coords)
+            .setHTML(`<div><strong>🚲 ${escapeHtml(name)}</strong><br/><span>Loading availability…</span></div>`)
+            .addTo(map);
+          popupRef.current = popup;
+
+          // Fetch live availability (worker endpoint, fallback to direct GBFS)
+          try {
+            let statusData = null;
+            try {
+              const res = await fetch('/api/bikeshare/status');
+              if (res.ok) statusData = await res.json();
+            } catch { /* worker not deployed yet */ }
+
+            if (!statusData) {
+              const res = await fetch('https://gbfs.lyft.com/gbfs/2.3/bkn/en/station_status.json');
+              if (res.ok) statusData = await res.json();
+            }
+
+            if (statusData?.data?.stations) {
+              const station = statusData.data.stations.find((s: any) => String(s.station_id) === stationId);
+              if (station) {
+                const bikes = station.num_bikes_available ?? 0;
+                const docks = station.num_docks_available ?? 0;
+                const renting = station.is_renting ? '' : ' (not renting)';
+                popup.setHTML(
+                  `<div><strong>🚲 ${escapeHtml(name)}</strong><br/>` +
+                  `<span>${bikes} bikes · ${docks} docks${renting}</span></div>`
+                );
+                return;
+              }
+            }
+            popup.setHTML(`<div><strong>🚲 ${escapeHtml(name)}</strong><br/><span>Availability unavailable</span></div>`);
+          } catch {
+            popup.setHTML(`<div><strong>🚲 ${escapeHtml(name)}</strong><br/><span>Availability unavailable</span></div>`);
+          }
+        };
+        map.on('click', BIKE_DOCKS_LAYER_ID, dockClickHandler);
 
         setTransitState('ready');
       } catch (err) {
@@ -227,6 +342,9 @@ export function TransitOverlays({
         if (map.getLayer(STREET_LEGS_SOLID_LAYER_ID)) map.removeLayer(STREET_LEGS_SOLID_LAYER_ID);
         if (map.getLayer(STREET_LEGS_DASHED_LAYER_ID)) map.removeLayer(STREET_LEGS_DASHED_LAYER_ID);
         if (map.getSource(STREET_LEGS_SOURCE_ID)) map.removeSource(STREET_LEGS_SOURCE_ID);
+        if (map.getLayer(BIKE_DOCKS_LAYER_ID)) map.removeLayer(BIKE_DOCKS_LAYER_ID);
+        if (map.getSource(BIKE_DOCKS_SOURCE_ID)) map.removeSource(BIKE_DOCKS_SOURCE_ID);
+        if (map.getLayer(TRANSIT_BUS_STOPS_LAYER_ID)) map.removeLayer(TRANSIT_BUS_STOPS_LAYER_ID);
         if (map.getLayer(TRANSIT_STATIONS_LAYER_ID)) map.removeLayer(TRANSIT_STATIONS_LAYER_ID);
         if (map.getLayer(TRANSIT_LINES_LAYER_ID)) map.removeLayer(TRANSIT_LINES_LAYER_ID);
         if (map.getLayer(TRANSIT_LINES_CASING_LAYER_ID)) map.removeLayer(TRANSIT_LINES_CASING_LAYER_ID);

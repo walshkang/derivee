@@ -7,6 +7,8 @@ export const TRANSIT_LINES_CASING_LAYER_ID = 'transit-lines-casing';
 export const TRANSIT_LINES_LAYER_ID = 'transit-lines-layer';
 export const TRANSIT_STATIONS_SOURCE_ID = 'transit-stations';
 export const TRANSIT_STATIONS_LAYER_ID = 'transit-stations-layer';
+export const BIKE_DOCKS_SOURCE_ID = 'bike-docks';
+export const BIKE_DOCKS_LAYER_ID = 'bike-docks-layer';
 export const TRANSIT_HIGHLIGHTED_SECTION_SOURCE_ID = 'transit-highlighted-section';
 export const TRANSIT_HIGHLIGHTED_SECTION_CASING_LAYER_ID = 'transit-highlighted-section-casing';
 export const TRANSIT_HIGHLIGHTED_SECTION_LAYER_ID = 'transit-highlighted-section-layer';
@@ -61,6 +63,7 @@ export const CASING_PAINT_LINE_WIDTH = [
 export interface StationFeatureProperties {
   id: number;
   name: string;
+  t?: string;
 }
 
 export interface StationPointFeature {
@@ -113,6 +116,8 @@ export function buildStationGeoJSON(stops: StopItem[]): StationGeoJSON {
         properties: {
           id: stop.id,
           name: typeof stop.name === 'string' ? stop.name : '',
+          // Default to station ('s') if type missing — fail open, never hide all stops
+          t: stop.t || 's',
         },
       });
     }
@@ -158,11 +163,52 @@ export function getTransitStationsLayerConfig(): CircleLayerSpecification {
     id: TRANSIT_STATIONS_LAYER_ID,
     type: 'circle',
     source: TRANSIT_STATIONS_SOURCE_ID,
+    // Subway/rail stations only — visible at all zooms
+    filter: ['!=', ['get', 't'], 'b'],
     paint: {
       'circle-color': '#ffffff',
       'circle-stroke-color': '#000000',
       'circle-stroke-width': 2,
       'circle-radius': 4,
+    },
+  };
+}
+
+export const TRANSIT_BUS_STOPS_LAYER_ID = 'transit-bus-stops-layer';
+
+export function getTransitBusStopsLayerConfig(): CircleLayerSpecification {
+  return {
+    id: TRANSIT_BUS_STOPS_LAYER_ID,
+    type: 'circle',
+    source: TRANSIT_STATIONS_SOURCE_ID,
+    // Bus stops only — street-level zoom to avoid clutter (Apple Maps pattern)
+    filter: ['==', ['get', 't'], 'b'],
+    minzoom: 15,
+    paint: {
+      'circle-color': '#3b82f6',
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': 1,
+      'circle-radius': 3,
+    },
+  };
+}
+
+export function getBikeDocksLayerConfig(): CircleLayerSpecification {
+  return {
+    id: BIKE_DOCKS_LAYER_ID,
+    type: 'circle',
+    source: BIKE_DOCKS_SOURCE_ID,
+    // Bike docks — visible at neighborhood zoom and closer
+    minzoom: 14,
+    paint: {
+      'circle-color': '#14b8a6', // Teal
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': 1.5,
+      'circle-radius': [
+        'interpolate', ['linear'], ['zoom'],
+        14, 4,
+        16, 6,
+      ],
     },
   };
 }

@@ -14,8 +14,8 @@ while Walsh is away.
 
 > [!IMPORTANT]
 > **Core Division of Labor:**
-> - **Headless VM (Linux/Cloud VM / Muse):** Exclusively for the **PWA** ([`DeriveeWeb/`](file:///Volumes/T7ssd/derivee/DeriveeWeb)), the Go Observer ([`observer/`](file:///Volumes/T7ssd/derivee/observer)), GIS/pack compiler scripts ([`scripts/`](file:///Volumes/T7ssd/derivee/scripts)), and documentation/schemas. All code must be verified with headless terminal commands (`tsc`, `vitest`, `go test`, `pytest`).
-> - **Local Mac (Apple Silicon macOS):** Exclusively for **Native iOS** ([`DeriveeNative/`](file:///Volumes/T7ssd/derivee/DeriveeNative)), Xcode builds, iOS Simulator ergonomics tests (`verify-ux.sh`), Metal shaders, and direct-to-main development.
+> - **Headless VM (Linux/Cloud VM / Muse):** Exclusively for the **PWA** ([`DeriveeWeb/`](../DeriveeWeb)), the Go Observer ([`observer/`](../observer)), GIS/pack compiler scripts ([`scripts/`](../scripts)), and documentation/schemas. All code must be verified with headless terminal commands (`tsc`, `vitest`, `go test`, `pytest`).
+> - **Local Mac (Apple Silicon macOS):** Exclusively for **Native iOS** ([`DeriveeNative/`](../DeriveeNative)), Xcode builds, iOS Simulator ergonomics tests (`verify-ux.sh`), Metal shaders, and direct-to-main development.
 
 | Environment | Platform | Can Build iOS? | Can Run Simulator? | Target Subsystems | Allowed Scope Tier |
 |---|---|---|---|---|---|
@@ -79,20 +79,32 @@ These carry forward from `80H-PROVING-PLAN.md` and are **non-negotiable**:
 
 ---
 
-## 4. Recon-First, Code-Second
+## 4. Plan-First, Code-Second
 
-Before any code-modifying dispatch, the orchestrator should run a **free recon pass**:
+The headless agent's judgment is unreliable on open exploration (evidence:
+geocode 300k burned its budget viewing one file 6x, zero code; Oct 4 retry
+chain re-dispatched twice instead of stopping). So the orchestrator plans,
+the agent executes:
 
-1. Agent reads the codebase, maps the blast radius, identifies symbols.
-2. Agent writes `recon_output` into the execution brief:
-   - `blast_radius_files`: files that will need modification
-   - `symbols_mapped`: key functions/types/modules involved
-   - `open_questions`: anything requiring Walsh's judgment call
-3. Walsh reviews the brief (30 seconds), greenlights or kills.
-4. **Only then** does the code-modifying wave dispatch.
+1. Orchestrator runs a **free recon pass** (repo map, symbol grep, git log,
+   prior run dirs — zero agy spend) and writes the implementation plan to
+   `<audits>/plans/<wave>-plan.md` (`loops/templates/implementation-plan.md`:
+   goal, touchpoint map with file:line citations, change shape with signatures,
+   tests, non-goals, unknowns, kill conditions).
+2. The execution brief references the plan in `plan_artifact` (path + the
+   commit the plan was written against). Schema requires it for `headless-vm`.
+3. The dispatch prompt instructs the agent: **step 1 is validating the plan
+   against the code** — two independent reads instead of one. A disproved plan
+   is a kill condition (halt + failed receipt), never an invitation to
+   improvise. If the tree moved past the plan's commit, re-validate before
+   trusting any citation.
+4. Walsh reviews the brief (30 seconds), greenlights or kills.
+5. **Only then** does the code-modifying wave dispatch.
 
-This prevents the #1 burn pattern: agents exploring the codebase on the clock while
-simultaneously trying to write code.
+This prevents the #1 burn pattern: agents exploring the codebase on the clock
+while simultaneously trying to write code. The expensive "figure out what to
+touch" work moves to the unmetered orchestrator; the metered agent starts from
+a validated plan.
 
 ---
 
@@ -101,6 +113,11 @@ simultaneously trying to write code.
 Before dispatching any wave (headless or local), the orchestrator must verify:
 
 - [ ] `active_brief.json` validates against `schemas/execution_brief.schema.json`
+- [ ] prompt uses `{{WORKTREE}}`, never a hardcoded worktree path (the launcher
+  derives `derivee-worktrees/<wave_id>` on `wave/<wave_id>`, refuses a dirty
+  tree, and warns on stranded uncommitted work — 2026-10-07)
+- [ ] `plan_artifact.path` exists and `plan_artifact.commit` matches the tree
+  (or the agent is instructed to re-validate on drift)
 - [ ] `environment` matches the actual execution context
 - [ ] `scope.tier` is `mechanically-computable` if `environment` is `headless-vm`
 - [ ] `branch_policy` is `wave-branch` or `patch-only` if `environment` is `headless-vm`
@@ -108,6 +125,15 @@ Before dispatching any wave (headless or local), the orchestrator must verify:
 - [ ] `limits.budget_tokens` is priced from evidence (see 80H-PROVING-PLAN.md §2)
 - [ ] `kill_conditions` list is non-empty
 - [ ] `approved_by` is set (`walsh-explicit` or `convergence-list`)
+
+### 5b. Post-Dispatch Verification (orchestrator)
+- [ ] `git ls-remote origin wave/<wave_id>` shows the branch — the agent's push
+  actually landed (observed 2026-10-06: agent committed locally but never
+  pushed; the orchestrator pushed it). A wave-branch wave without a remote
+  branch is incomplete.
+- [ ] Working tree is back on `main` with no stray uncommitted files from the
+  wave (agents work in an isolated worktree; the orchestrator's tree is never
+  the agent's workspace).
 
 ---
 
@@ -174,3 +200,15 @@ New required fields for headless tracking:
 }
 ```
 ❌ This will fail schema validation: `headless-vm` + `visual-sensory` is prohibited.
+
+### Terminal state: harness green, not device-accepted
+
+A headless wave is done when the **Playwright harness is green** — the harness
+drives every shipped user flow against the built bundle and the ledger
+regenerates with harness ✅. That is the terminal state for unattended work.
+
+**Device acceptance stays Walsh's explicit gate.** The ledger's device tier
+remains `pending` until he accepts on his phone; a headless wave MUST NOT mark
+device ✅, and no headless wave is "done done" until he does. The receipt
+records the harness outcome; the morning surface reports harness-green waves
+as awaiting device acceptance.

@@ -4,7 +4,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -46,6 +48,10 @@ func main() {
 	uploadR2 := flag.Bool("upload-r2", false, "Upload built pack and manifest to Cloudflare R2")
 	forceBuild := flag.Bool("force", false, "Force compilation even if delta check indicates no change")
 	mtaStationsPath := flag.String("mta-stations", "", "Optional path or URL to MTA Stations.csv for complex mapping")
+	gbfsURL := flag.String("gbfs-url", "", "Optional GBFS station_information URL (e.g., Citi Bike) to bundle bikestations.json in pack")
+	skipHourlyPatterns := flag.Bool("skip-hourly-patterns", false, "Skip computing and populating scheduled_hourly_patterns (keeps empty table schema)")
+	webPackVersion := flag.String("web-pack-version", "v7", "Web pack version for cities.json manifest fork")
+	webPackURL := flag.String("web-pack-url", "", "Optional web pack URL for cities.json manifest fork")
 	flag.Parse()
 
 	if *configPath == "" || *gtfsSources == "" || *outputPath == "" {
@@ -203,9 +209,14 @@ func main() {
 	log.Printf("Generated %d complexes and %d stop_resolution rows (WITHOUT ROWID)", len(complexes), len(resolutions))
 
 	// 6. Compact Timetable into Scheduled Hourly Patterns & Route Directions
-	log.Println("Compacting schedule into scheduled_hourly_patterns (14-day calendar unrolling)...")
-	patterns := gtfs.CompactDataset(mergedDataset)
-	log.Printf("Generated %d scheduled_hourly_patterns rows", len(patterns))
+	var patterns []gtfs.ScheduledHourlyPattern
+	if !*skipHourlyPatterns {
+		log.Println("Compacting schedule into scheduled_hourly_patterns (14-day calendar unrolling)...")
+		patterns = gtfs.CompactDataset(mergedDataset)
+		log.Printf("Generated %d scheduled_hourly_patterns rows", len(patterns))
+	} else {
+		log.Println("Skipping scheduled_hourly_patterns compaction (--skip-hourly-patterns set)")
+	}
 
 	log.Println("Computing statistical mode route directions (Wave PB.5)...")
 	routeDirections := gtfs.ComputeRouteDirections(mergedDataset)
@@ -237,8 +248,10 @@ func main() {
 	if err := builder.BulkInsertStopResolution(db, resolutions); err != nil {
 		log.Fatalf("BulkInsertStopResolution failed: %v", err)
 	}
-	if err := builder.BulkInsertPatterns(db, patterns); err != nil {
-		log.Fatalf("BulkInsertPatterns failed: %v", err)
+	if !*skipHourlyPatterns {
+		if err := builder.BulkInsertPatterns(db, patterns); err != nil {
+			log.Fatalf("BulkInsertPatterns failed: %v", err)
+		}
 	}
 	if err := builder.BulkInsertRouteDirections(db, routeDirections); err != nil {
 		log.Fatalf("BulkInsertRouteDirections failed: %v", err)
@@ -413,6 +426,17 @@ func main() {
 		}
 	}
 
+	// GBFS bike station locations (optional)
+	if *gbfsURL != "" {
+		log.Printf("Fetching GBFS station_information from %s...", *gbfsURL)
+		bikePath := filepath.Join(tempDir, "bikestations.json")
+		if err := fetchGBFSStations(*gbfsURL, bikePath); err != nil {
+			log.Fatalf("Failed to fetch GBFS stations: %v", err)
+		}
+		extraAssets["bikestations.json"] = bikePath
+		log.Printf("Bundling bike stations from %s", bikePath)
+	}
+
 	// 11. Package into .pack.zst
 	log.Printf("Packaging city pack to %s...", *outputPath)
 	if err := os.MkdirAll(filepath.Dir(*outputPath), 0755); err != nil {
@@ -435,6 +459,18 @@ func main() {
 	log.Printf("  Uncompressed Size:  %.2f MB (%d bytes)", float64(manifestEntry.UncompressedSizeBytes)/(1024*1024), manifestEntry.UncompressedSizeBytes)
 	log.Printf("  Compressed Size:    %.2f MB (%d bytes)", float64(manifestEntry.CompressedSizeBytes)/(1024*1024), manifestEntry.CompressedSizeBytes)
 	log.Printf("  SHA-256 Hash:       %s", manifestEntry.SHA256)
+
+	manifestEntry.WebPackSHA256 = manifestEntry.SHA256
+	if *webPackVersion != "" {
+		manifestEntry.WebPackVersion = *webPackVersion
+	} else {
+		manifestEntry.WebPackVersion = "v7"
+	}
+	if *webPackURL != "" {
+		manifestEntry.WebPackURL = *webPackURL
+	} else {
+		manifestEntry.WebPackURL = fmt.Sprintf("https://cdn.derivee.app/packs/%s", filepath.Base(*outputPath))
+	}
 
 	// 12. Update manifest if requested
 	if *manifestPath != "" {
@@ -499,22 +535,7 @@ func updateManifest(manifestPath string, newEntry *pack.CityManifestEntry) {
 		}
 	}
 
-	if manifest.Version == 0 {
-		manifest.Version = 1
-	}
-	manifest.LastUpdated = time.Now().UTC().Format(time.RFC3339)
-
-	found := false
-	for i, c := range manifest.Cities {
-		if c.Slug == newEntry.Slug {
-			manifest.Cities[i] = *newEntry
-			found = true
-			break
-		}
-	}
-	if !found {
-		manifest.Cities = append(manifest.Cities, *newEntry)
-	}
+	pack.UpdateManifestWithWebFork(&manifest, newEntry)
 
 	if err := pack.SaveCitiesManifest(&manifest, manifestPath); err != nil {
 		log.Printf("Warning: Failed to update manifest at %s: %v", manifestPath, err)
@@ -538,6 +559,54 @@ func copyFile(src, dst string) error {
 
 	_, err = io.Copy(out, in)
 	return err
+}
+
+// fetchGBFSStations downloads GBFS station_information and saves the stations array to outputPath
+func fetchGBFSStations(gbfsURL, outputPath string) error {
+	resp, err := http.Get(gbfsURL)
+	if err != nil {
+		return fmt.Errorf("HTTP GET failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("read body failed: %w", err)
+	}
+
+	// Parse GBFS envelope: { "data": { "stations": [...] } }
+	var envelope struct {
+		Data struct {
+			Stations []json.RawMessage `json:"stations"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return fmt.Errorf("parse GBFS failed: %w", err)
+	}
+
+	if len(envelope.Data.Stations) == 0 {
+		return fmt.Errorf("no stations in GBFS feed")
+	}
+
+	// Write stations array directly
+	out, err := os.Create(outputPath)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+
+	enc := json.NewEncoder(out)
+	// Re-marshal as { "stations": [...] } for compactness
+	if err := enc.Encode(map[string]interface{}{"stations": envelope.Data.Stations}); err != nil {
+		return err
+	}
+
+	log.Printf("Fetched %d bike stations", len(envelope.Data.Stations))
+	return nil
 }
 
 func createDummyZip() []byte {

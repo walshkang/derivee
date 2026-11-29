@@ -13,6 +13,7 @@ import {
 } from './RouteComparisonView';
 import {
   buildRankedItineraries,
+  createRankedItinerary,
   computeDepartureSeconds,
   executeDualProfileRouting,
 } from '../utils/routeComparison';
@@ -26,7 +27,11 @@ import {
   fetchLiveMtaOutages,
   searchOnlinePlaces,
 } from '../api/client';
-import { ROUTING_FLAG_NONE, ROUTING_FLAG_WHEELCHAIR_ACCESSIBLE } from '../types/routing';
+import {
+  ROUTING_FLAG_ALLOW_BUS,
+  ROUTING_FLAG_NONE,
+  ROUTING_FLAG_WHEELCHAIR_ACCESSIBLE,
+} from '../types/routing';
 import { useRouteHydration } from '../hooks/useRouteHydration';
 import type {
   BikeDock,
@@ -89,6 +94,35 @@ export function TripPlanner({
   // Stop data from stops.json
   const [stops, setStops] = useState<StopItem[]>([]);
   const [stopsMap, setStopsMap] = useState<Map<number, StopItem>>(new Map());
+  const [usingPackStops, setUsingPackStops] = useState<boolean>(false);
+  // GTFS ID -> timetable index mapping (engine uses sorted GTFS ID order)
+  const [stopIndexMap, setStopIndexMap] = useState<Map<string, number>>(new Map());
+
+  // Helper: get timetable index for a stop (engine expects sorted GTFS ID order)
+  const getTimetableIndex = (stop: StopItem): number => {
+    if (!usingPackStops && stop.gtfs_id) {
+      const idx = stopIndexMap.get(stop.gtfs_id);
+      if (idx !== undefined) return idx;
+    }
+    return stop.id;
+  };
+
+  // Stop lookup keyed by engine timetable index for segment rendering & coaching
+  const engineStopsMap = useMemo(() => {
+    if (usingPackStops || stopIndexMap.size === 0) {
+      return stopsMap;
+    }
+    const mapped = new Map<number, StopItem>(stopsMap);
+    for (const s of stops) {
+      if (s.gtfs_id) {
+        const idx = stopIndexMap.get(s.gtfs_id);
+        if (idx !== undefined) {
+          mapped.set(idx, s);
+        }
+      }
+    }
+    return mapped;
+  }, [stops, stopsMap, stopIndexMap, usingPackStops]);
 
   // Route metadata from routes.json
   const [routesMap, setRoutesMap] = useState<Map<string, RouteItem>>(new Map());
@@ -103,6 +137,8 @@ export function TripPlanner({
   const [geoStatusMessage, setGeoStatusMessage] = useState<string | null>(null);
   const [showOriginDropdown, setShowOriginDropdown] = useState<boolean>(false);
   const [showDestDropdown, setShowDestDropdown] = useState<boolean>(false);
+  const [includeBike, setIncludeBike] = useState<boolean>(true);
+  const [includeBus, setIncludeBus] = useState<boolean>(false); // 1C: bus toggle (default OFF)
   const [departureTime, setDepartureTime] = useState<string>(() => {
     const d = new Date();
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -113,6 +149,7 @@ export function TripPlanner({
   const [isRouting, setIsRouting] = useState<boolean>(false);
   const [fastestSegments, setFastestSegments] = useState<RoutingSegment[] | null>(null);
   const [fewestTransfersSegments, setFewestTransfersSegments] = useState<RoutingSegment[] | null>(null);
+  const [lessWalkingSegments, setLessWalkingSegments] = useState<RoutingSegment[] | null>(null);
   const [multimodalItineraries, setMultimodalItineraries] = useState<MultimodalItinerary[]>([]);
   const [selectedItineraryId, setSelectedItineraryId] = useState<string | null>(null);
   const [activeProfile, setActiveProfile] = useState<RoutingProfile>('fastest');
@@ -155,6 +192,21 @@ export function TripPlanner({
       .catch((err) => {
         // eslint-disable-next-line no-console
         console.error('[TripPlanner] Failed to load stops.json:', err);
+      });
+
+    // Load stop_index.json (GTFS ID -> timetable index)
+    fetch('/data/stop_index.json')
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((data: Record<string, number>) => {
+        if (!isMounted) return;
+        setStopIndexMap(new Map(Object.entries(data)));
+      })
+      .catch((err) => {
+        // eslint-disable-next-line no-console
+        console.error('[TripPlanner] Failed to load stop_index.json:', err);
       });
 
     fetch('/data/routes.json')
@@ -209,6 +261,7 @@ export function TripPlanner({
         setLoadTimeMs(data.loadTimeMs);
         setPatterns(data.patterns ?? null);
         if (data.packStops && data.packStops.length > 0) {
+          setUsingPackStops(true);
           setStops(data.packStops);
           const nextMap = new Map<number, StopItem>();
           for (const st of data.packStops) nextMap.set(st.id, st);
@@ -377,6 +430,7 @@ export function TripPlanner({
       setWorker(null);
     }
     setEngineStatus('warming_up');
+    setUsingPackStops(false);
     resetRoutes();
     setSelectedOrigin(null);
     setSelectedDest(null);
@@ -449,7 +503,7 @@ export function TripPlanner({
     installer.postMessage({
       type: 'START_INSTALL',
       slug: targetSlug,
-      packUrl: targetSlug === 'nyc' ? '/api/pack' : `/api/pack?city=${encodeURIComponent(targetSlug)}`,
+      packUrl: targetSlug === 'nyc' ? '/api/pack?v=8' : `/api/pack?city=${encodeURIComponent(targetSlug)}`,
     });
   };
 
@@ -476,6 +530,26 @@ export function TripPlanner({
   }, []);
 
   // Filter autocomplete suggestions (deduped by stop name)
+  // Apple Maps pattern: subway/rail stations rank above bus stops; bus results capped
+  const rankSuggestions = (query: string): StopItem[] => {
+    const q = query.trim().toLowerCase();
+    const stations: StopItem[] = [];
+    const busStops: StopItem[] = [];
+    const seen = new Set<string>();
+    for (const s of stops) {
+      if (!s.name.toLowerCase().includes(q)) continue;
+      if (seen.has(s.name)) continue;
+      seen.add(s.name);
+      if (s.t === 'b') {
+        if (busStops.length < 3) busStops.push(s);
+      } else {
+        if (stations.length < 8) stations.push(s);
+      }
+      if (stations.length >= 8 && busStops.length >= 3) break;
+    }
+    return [...stations, ...busStops].slice(0, 8);
+  };
+
   const originSuggestions = useMemo(() => {
     if (
       !originInput ||
@@ -484,19 +558,7 @@ export function TripPlanner({
     ) {
       return [];
     }
-    const q = originInput.trim().toLowerCase();
-    const matches: StopItem[] = [];
-    const seen = new Set<string>();
-    for (const s of stops) {
-      if (s.name.toLowerCase().includes(q)) {
-        if (!seen.has(s.name)) {
-          seen.add(s.name);
-          matches.push(s);
-          if (matches.length >= 8) break;
-        }
-      }
-    }
-    return matches;
+    return rankSuggestions(originInput);
   }, [originInput, stops, selectedOrigin]);
 
   const destSuggestions = useMemo(() => {
@@ -507,24 +569,13 @@ export function TripPlanner({
     ) {
       return [];
     }
-    const q = destInput.trim().toLowerCase();
-    const matches: StopItem[] = [];
-    const seen = new Set<string>();
-    for (const s of stops) {
-      if (s.name.toLowerCase().includes(q)) {
-        if (!seen.has(s.name)) {
-          seen.add(s.name);
-          matches.push(s);
-          if (matches.length >= 8) break;
-        }
-      }
-    }
-    return matches;
+    return rankSuggestions(destInput);
   }, [destInput, stops, selectedDest]);
 
   const resetRoutes = () => {
     setFastestSegments(null);
     setFewestTransfersSegments(null);
+    setLessWalkingSegments(null);
     setMultimodalItineraries([]);
     setSelectedItineraryId(null);
     setRouteError(null);
@@ -771,15 +822,28 @@ export function TripPlanner({
   const handleRoute = async (
     modeOverride?: 'now' | 'depart_at',
     timeOverride?: string,
-    avoidStairsOverride?: boolean
+    avoidStairsOverride?: boolean,
+    includeBusOverride?: boolean,
+    includeBikeOverride?: boolean
   ) => {
     if (!worker || !activeOriginEndpoint || !activeDestEndpoint || engineStatus !== 'ready') {
+      if (engineStatus !== 'ready') {
+        setRouteError(
+          engineStatus === 'warming_up'
+            ? 'Engine still loading — please wait.'
+            : `Engine error: ${engineError || 'unknown'}. Try reopening the planner.`
+        );
+      } else if (!activeOriginEndpoint || !activeDestEndpoint) {
+        setRouteError('Select both origin and destination.');
+      }
       return;
     }
 
     const mode = modeOverride ?? departureMode;
     const time = timeOverride ?? departureTime;
     const stepFree = avoidStairsOverride ?? avoidStairs;
+    const busAllowed = includeBusOverride ?? includeBus;
+    const bikeAllowed = includeBikeOverride ?? includeBike;
 
     if (isRoutingRef.current) {
       pendingRouteRef.current = { mode, time };
@@ -790,6 +854,7 @@ export function TripPlanner({
     setIsRouting(true);
     setFastestSegments(null);
     setFewestTransfersSegments(null);
+    setLessWalkingSegments(null);
     setMultimodalItineraries([]);
     setSelectedItineraryId(null);
     setRouteError(null);
@@ -814,17 +879,22 @@ export function TripPlanner({
         departureTimestamp: depSec,
         stops,
         stopsMap,
+        engineStopsMap,
+        getTimetableIndex,
         routesMap,
         patternsMap: patterns,
         reliabilitySummary,
-        bikeDocks,
+        bikeDocks: bikeAllowed ? bikeDocks : [],
         outages,
         avoidStairs: stepFree,
+        allowBus: busAllowed,
+        includeLessWalking: true,
         activeSortProfile: activeProfile,
       });
 
       setFastestSegments(mmResult.fastestSegments);
       setFewestTransfersSegments(mmResult.fewestTransfersSegments);
+      setLessWalkingSegments(mmResult.lessWalkingSegments);
       setMultimodalItineraries(mmResult.itineraries);
       const firstId = mmResult.itineraries[0]?.id ?? null;
       setSelectedItineraryId(firstId);
@@ -850,8 +920,13 @@ export function TripPlanner({
   };
 
   const rankedCards = useMemo(() => {
+    if (activeProfile === 'less_walking') {
+      if (!lessWalkingSegments || lessWalkingSegments.length === 0) return [];
+      // Direct display for less_walking (no comparison dedup)
+      return [createRankedItinerary(lessWalkingSegments, 'less_walking', ['less_walking'], false)];
+    }
     return buildRankedItineraries(fastestSegments, fewestTransfersSegments, activeProfile);
-  }, [fastestSegments, fewestTransfersSegments, activeProfile]);
+  }, [fastestSegments, fewestTransfersSegments, lessWalkingSegments, activeProfile]);
 
   const { itineraries: hydratedItineraries, hydrationStatus } = useRouteHydration(
     multimodalItineraries,
@@ -868,9 +943,9 @@ export function TripPlanner({
             lastExit,
             requiredReadyTimestamp,
             {
-              baseFlags: avoidStairs
-                ? ROUTING_FLAG_WHEELCHAIR_ACCESSIBLE
-                : ROUTING_FLAG_NONE,
+              baseFlags:
+                (avoidStairs ? ROUTING_FLAG_WHEELCHAIR_ACCESSIBLE : ROUTING_FLAG_NONE) |
+                (includeBus ? ROUTING_FLAG_ALLOW_BUS : ROUTING_FLAG_NONE),
             }
           );
           if (!fastest || fastest.length === 0) return null;
@@ -942,6 +1017,40 @@ export function TripPlanner({
       />
 
       {/* Origin & Destination Inputs */}
+      {/* Mode filter pills: Subway active for MVP, Bus disabled. Bike is a supplement toggle. */}
+      <div class="mode-filter-pills">
+        <button type="button" class="mode-pill mode-pill-active" disabled>
+          🚇 Subway
+        </button>
+        <button
+          type="button"
+          class={`mode-pill ${includeBus ? 'mode-pill-active' : ''}`}
+          title="Include buses (Beta: scheduled times)"
+          onClick={() => {
+            const next = !includeBus;
+            setIncludeBus(next);
+            if (activeOriginEndpoint && activeDestEndpoint && hasQueried) {
+              void handleRoute(departureMode, departureTime, avoidStairs, next, includeBike);
+            }
+          }}
+        >
+          🚌 Bus{includeBus ? ' ✓' : ''} <span class="beta-label">Beta</span>
+        </button>
+        <button
+          type="button"
+          class={`mode-pill ${includeBike ? 'mode-pill-active' : ''}`}
+          title="Include Citi Bike & E-Bike options"
+          onClick={() => {
+            const next = !includeBike;
+            setIncludeBike(next);
+            if (activeOriginEndpoint && activeDestEndpoint && hasQueried) {
+              void handleRoute(departureMode, departureTime, avoidStairs, includeBus, next);
+            }
+          }}
+        >
+          🚲 Bike{includeBike ? ' ✓' : ''}
+        </button>
+      </div>
       <div class="trip-inputs-container">
         {/* Origin Input */}
         <div class="stop-input-group" ref={originContainerRef}>
@@ -1023,14 +1132,14 @@ export function TripPlanner({
                     onClick={() => handleSelectOrigin(stop)}
                   >
                     <span class="stop-suggestion-name">{stop.name}</span>
-                    <span class="stop-suggestion-type">Station</span>
+                    <span class="stop-suggestion-type">{stop.t === 'b' ? 'Bus stop' : 'Station'}</span>
                   </button>
                 ))}
                 {originGeoSuggestions.map((place) => (
                   <button
                     key={place.id}
                     type="button"
-                    class="stop-suggestion-item"
+                    class="stop-suggestion-item place-suggestion-item"
                     role="option"
                     aria-selected={false}
                     onClick={() => handleSelectGeocodeOrigin(place)}
@@ -1129,14 +1238,14 @@ export function TripPlanner({
                     onClick={() => handleSelectDest(stop)}
                   >
                     <span class="stop-suggestion-name">{stop.name}</span>
-                    <span class="stop-suggestion-type">Station</span>
+                    <span class="stop-suggestion-type">{stop.t === 'b' ? 'Bus stop' : 'Station'}</span>
                   </button>
                 ))}
                 {destGeoSuggestions.map((place) => (
                   <button
                     key={place.id}
                     type="button"
-                    class="stop-suggestion-item"
+                    class="stop-suggestion-item place-suggestion-item"
                     role="option"
                     aria-selected={false}
                     onClick={() => handleSelectGeocodeDest(place)}
@@ -1272,7 +1381,7 @@ export function TripPlanner({
           streetLeg={selectedStreetLeg}
           boardingCoach={selectedLegCoach}
           routesMap={routesMap}
-          stopsMap={stopsMap}
+          stopsMap={engineStopsMap}
           outages={outages}
           onBack={handleBackFromLegDetail}
         />
@@ -1302,7 +1411,7 @@ export function TripPlanner({
                 onStreetLegsChange?.(collectActiveStreetLegs(match));
               }
             }}
-            stopsMap={stopsMap}
+            stopsMap={engineStopsMap}
             routesMap={routesMap}
             isRouting={isRouting}
             routeError={routeError}

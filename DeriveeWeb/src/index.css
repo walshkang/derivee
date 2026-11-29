@@ -98,6 +98,39 @@ html, body {
   background: radial-gradient(circle at 50% 0%, var(--bg-gradient-top) 0%, var(--bg-primary) 70%);
 }
 
+/* Service worker update toast */
+.sw-update-toast {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: #1a1a2e;
+  color: #fff;
+  border-radius: 24px;
+  font-size: 14px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+.sw-update-toast button {
+  border: none;
+  border-radius: 16px;
+  padding: 6px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  background: #4a90d9;
+  color: #fff;
+}
+.sw-update-toast button[aria-label="Dismiss"] {
+  background: transparent;
+  color: #999;
+  padding: 6px 8px;
+}
+
 /* User text input selection preservation */
 input, textarea, [contenteditable="true"], .user-selectable {
   -webkit-user-select: text;
@@ -258,7 +291,6 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   z-index: 1;
 }
 
-.search-section,
 .pack-installer-card,
 .pack-installed-panel,
 .trip-planner-card {
@@ -867,6 +899,21 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
 
 .footer-build-hash {
   font-family: var(--font-mono);
+}
+
+.check-update-btn {
+  margin-left: 8px;
+  padding: 2px 8px;
+  font-size: 11px;
+  border: 1px solid var(--border-color, #ddd);
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.check-update-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .meta-dot {
@@ -2022,6 +2069,110 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   gap: 8px;
   width: 100%;
   position: relative;
+}
+
+.mode-filter-pills {
+  display: flex;
+  gap: 8px;
+  padding: 0 16px 8px;
+}
+.mode-pill {
+  padding: 6px 14px;
+  border-radius: 16px;
+  font-size: 13px;
+  border: 1px solid var(--border-color, #ddd);
+  background: transparent;
+  cursor: default;
+}
+.mode-pill-active {
+  background: #007AFF;
+  color: white;
+  border-color: #007AFF;
+}
+.mode-pill-disabled {
+  opacity: 0.4;
+}
+
+.station-arrivals-sheet {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: var(--bg-color, white);
+  border-top: 1px solid var(--border-color, #ddd);
+  border-radius: 16px 16px 0 0;
+  padding: 16px;
+  max-height: 50vh;
+  overflow-y: auto;
+  z-index: 1000;
+  box-shadow: 0 -2px 12px rgba(0,0,0,0.15);
+}
+.station-arrivals-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.station-arrivals-header h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.station-arrivals-close {
+  background: none;
+  border: none;
+  font-size: 18px;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+.station-arrivals-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.station-arrival-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-color, #eee);
+}
+.arrival-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.arrival-live-dot.live {
+  background: #34C759;
+  animation: pulse 1.5s infinite;
+}
+.arrival-live-dot.scheduled {
+  background: #8E8E93;
+}
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+.arrival-route {
+  font-weight: 600;
+  min-width: 32px;
+}
+.arrival-dest {
+  flex: 1;
+  color: var(--text-secondary, #666);
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arrival-time {
+  font-weight: 600;
+  font-size: 14px;
+}
+.station-arrivals-loading, .station-arrivals-error, .station-arrivals-empty {
+  padding: 20px;
+  text-align: center;
+  color: var(--text-secondary, #666);
 }
 
 .stop-input-group {
@@ -4033,3 +4184,26 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
 
 
 
+
+.bike-comparison-banner {
+  margin: 12px 16px 0;
+  padding: 10px 14px;
+  background: rgba(20, 184, 166, 0.12);
+  border: 1px solid rgba(20, 184, 166, 0.3);
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.bike-comparison-banner strong {
+  color: #14b8a6;
+}
+
+.place-suggestion-item .stop-suggestion-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
+  display: inline-block;
+}

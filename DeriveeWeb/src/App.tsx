@@ -3,7 +3,6 @@ import { registerSW } from 'virtual:pwa-register';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useIsIOSInstallable } from './hooks/useIsIOSInstallable';
 import { Header } from './components/Header';
-import { SearchBar } from './components/SearchBar';
 import { PackInstaller } from './components/PackInstaller';
 import { BasemapView } from './components/BasemapView';
 import { TripPlanner, type PickedMapPoint } from './components/TripPlanner';
@@ -11,6 +10,7 @@ import { SystemInfoDrawer } from './components/SystemInfoDrawer';
 import { InstallModal } from './components/InstallModal';
 import { BottomSheet } from './components/BottomSheet';
 import { TransitOverlays } from './components/TransitOverlays';
+import { StationArrivals } from './components/StationArrivals';
 import type { InstalledPackState } from './types/pack';
 import type { StreetLegSpec } from './types/streetRouting';
 import { isPackDismissed, setPackDismissed } from './utils/opfs';
@@ -24,20 +24,52 @@ export function App() {
   const [packState, setPackState] = useState<InstalledPackState | null>(null);
   const [packDismissed, setPackDismissedState] = useState<boolean>(() => isPackDismissed());
   const [packExpanded, setPackExpanded] = useState<boolean>(false);
+  const [swUpdateAvailable, setSwUpdateAvailable] = useState<(() => void) | null>(null);
   const [mapInstance, setMapInstance] = useState<Map | null>(null);
   const [focusedRouteId, setFocusedRouteId] = useState<string | null>(null);
   const [activeStreetLegs, setActiveStreetLegs] = useState<StreetLegSpec[]>([]);
   const [pinPickTarget, setPinPickTarget] = useState<'origin' | 'dest' | null>(null);
   const [pickedMapPoint, setPickedMapPoint] = useState<PickedMapPoint | null>(null);
   const [sheetDetent, setSheetDetent] = useState<number>(15);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [selectedStation, setSelectedStation] = useState<{ id: string; name: string } | null>(null);
+
+  // Manual update check: fetch index.html, compare bundle hash with running version.
+  // Returns true if an update is available (and shows the toast).
+  const checkForUpdate = async (): Promise<boolean> => {
+    try {
+      setCheckingUpdate(true);
+      const res = await fetch('/index.html', { cache: 'no-store' });
+      if (!res.ok) return false;
+      const html = await res.text();
+      const match = html.match(/\/assets\/index-([A-Za-z0-9_-]+)\.js/);
+      if (!match) return false;
+      const serverBundle = match[1];
+      const scripts = Array.from(document.querySelectorAll('script[src*="/assets/index-"]'));
+      const currentSrc = scripts[0]?.getAttribute('src') || '';
+      const currentMatch = currentSrc.match(/index-([A-Za-z0-9_-]+)\.js/);
+      const currentBundle = currentMatch ? currentMatch[1] : null;
+      if (currentBundle && serverBundle !== currentBundle) {
+        setSwUpdateAvailable(() => () => window.location.reload());
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   useEffect(() => {
     if ('serviceWorker' in navigator) {
-      registerSW({
+      const updateSW = registerSW({
         immediate: true,
         onNeedRefresh() {
-          // eslint-disable-next-line no-console
-          console.info('[Dérivée PWA] New content available');
+          // New version available — show update prompt instead of just logging
+          setSwUpdateAvailable(() => () => {
+            updateSW(true).then(() => window.location.reload());
+          });
         },
         onOfflineReady() {
           // eslint-disable-next-line no-console
@@ -45,6 +77,19 @@ export function App() {
         }
       });
     }
+
+    // Automatic checks: on load and when tab becomes visible.
+    // No interval polling — manual check button covers the rest.
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') checkForUpdate();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const initialCheck = setTimeout(checkForUpdate, 5000);
+    return () => {
+      clearTimeout(initialCheck);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleDismissPack = () => {
@@ -71,6 +116,18 @@ export function App() {
 
   return (
     <div class="app-layout">
+      {/* Service worker update prompt */}
+      {swUpdateAvailable && (
+        <div class="sw-update-toast" role="alert">
+          <span>New version available</span>
+          <button type="button" onClick={() => swUpdateAvailable()}>
+            Update
+          </button>
+          <button type="button" aria-label="Dismiss" onClick={() => setSwUpdateAvailable(null)}>
+            ✕
+          </button>
+        </div>
+      )}
       {/* Full-screen offline vector basemap base layer */}
       <BasemapView theme={resolvedTheme} onMapLoaded={setMapInstance} />
 
@@ -92,7 +149,16 @@ export function App() {
               }
             : undefined
         }
+        onSelectStation={(station) => setSelectedStation(station)}
       />
+
+      {selectedStation && (
+        <StationArrivals
+          stationId={selectedStation.id}
+          stationName={selectedStation.name}
+          onClose={() => setSelectedStation(null)}
+        />
+      )}
 
       <Header
         isOnline={isOnline}
@@ -110,7 +176,6 @@ export function App() {
         theme={theme}
         onThemeChange={setTheme}
       >
-        <SearchBar />
         <PackInstaller
           onPackStateChange={setPackState}
           isOnline={isOnline}
@@ -141,6 +206,8 @@ export function App() {
         isOnline={isOnline}
         packState={packState}
         onOpenTransitPack={handleOpenTransitPack}
+        onCheckForUpdate={checkForUpdate}
+        checkingUpdate={checkingUpdate}
       />
 
       <InstallModal

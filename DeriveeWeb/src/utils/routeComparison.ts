@@ -24,6 +24,7 @@ import type {
 import {
   ROUTING_FLAG_NONE,
   ROUTING_FLAG_AVOID_TRANSFERS,
+  ROUTING_FLAG_MINIMIZE_WALKING,
 } from '../types/routing.ts';
 
 
@@ -260,12 +261,15 @@ export async function executeDualProfileRouting(
   departureTimestamp: number,
   options?: {
     timeoutMs?: number;
-    baseFlags?: number;
     onProgress?: (stage: RoutingProfile) => void;
+    baseFlags?: number; // OR'd into all profile queries (e.g., ROUTING_FLAG_ALLOW_BUS | ROUTING_FLAG_WHEELCHAIR_ACCESSIBLE)
+    parallel?: boolean;
+    includeLessWalking?: boolean;
   }
 ): Promise<{
   fastest: RoutingSegment[];
   fewestTransfers: RoutingSegment[];
+  lessWalking: RoutingSegment[];
 }> {
   const timeoutMs = options?.timeoutMs ?? 8000;
   const baseFlags = options?.baseFlags ?? ROUTING_FLAG_NONE;
@@ -330,11 +334,27 @@ export async function executeDualProfileRouting(
     });
   }
 
-  // 1. Query Fastest (flags: baseFlags)
+  if (options?.parallel || options?.includeLessWalking) {
+    options?.onProgress?.('fastest');
+    const queries: [
+      Promise<RoutingSegment[]>,
+      Promise<RoutingSegment[]>,
+      Promise<RoutingSegment[]>,
+    ] = [
+      runSingleQuery('fastest', ROUTING_FLAG_NONE | baseFlags, 'query-fastest'),
+      runSingleQuery('fewest_transfers', ROUTING_FLAG_AVOID_TRANSFERS | baseFlags, 'query-transfers'),
+      options?.includeLessWalking
+        ? runSingleQuery('less_walking', ROUTING_FLAG_MINIMIZE_WALKING | baseFlags, 'query-walking')
+        : Promise.resolve([]),
+    ];
+    const [fastest, fewestTransfers, lessWalking] = await Promise.all(queries);
+    return { fastest, fewestTransfers, lessWalking };
+  }
+
+  // Default sequential 2-query flow for single-worker compatibility
   options?.onProgress?.('fastest');
   const fastest = await runSingleQuery('fastest', baseFlags, 'query-fastest');
 
-  // 2. Query Fewest Transfers (flags: baseFlags | avoid_transfers) sequentially
   options?.onProgress?.('fewest_transfers');
   const fewestTransfers = await runSingleQuery(
     'fewest_transfers',
@@ -342,7 +362,7 @@ export async function executeDualProfileRouting(
     'query-transfers'
   );
 
-  return { fastest, fewestTransfers };
+  return { fastest, fewestTransfers, lessWalking: [] };
 }
 
 export type RouteComparisonUIStateKind =
