@@ -3398,6 +3398,13 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   pointer-events: auto;
 }
 
+@media (max-width: 959px) {
+  .transit-state-overlay,
+  .transit-selected-station-overlay {
+    top: 168px;
+  }
+}
+
 .transit-selected-station-chip {
   display: flex;
   align-items: center;
@@ -3614,6 +3621,54 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   background-color: var(--bg-card);
   border: 1px solid var(--border-subtle);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.06);
+}
+
+[data-theme="light"] .spec-cell {
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+[data-theme="light"] .spec-val {
+  color: var(--text-primary);
+}
+
+[data-theme="light"] .user-email-val {
+  color: #0369a1;
+}
+
+[data-theme="light"] .city-picker-card {
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+[data-theme="light"] .city-picker-title {
+  color: var(--text-secondary);
+}
+
+[data-theme="light"] .city-picker-status-text,
+[data-theme="light"] .city-picker-single,
+[data-theme="light"] .city-active-label {
+  color: var(--text-primary);
+}
+
+[data-theme="light"] .city-picker-select {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+[data-theme="light"] .city-picker-retry-btn {
+  background-color: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #b91c1c;
+}
+
+[data-theme="light"] .city-picker-retry-btn:hover {
+  background-color: rgba(239, 68, 68, 0.14);
+}
+
+[data-theme="light"] .city-picker-switching {
+  color: #0369a1;
 }
 
 [data-theme="light"] .itinerary-ranked-card {
