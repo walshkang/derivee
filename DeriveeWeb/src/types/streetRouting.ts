@@ -109,6 +109,7 @@ export interface StreetLegSpec {
 export type MultimodalParetoTag =
   | 'Direct Walk'
   | 'Fastest'
+  | 'Fastest transit'
   | 'Fewest Transfers'
   | 'Less Walking'
   | 'Citi Bike'

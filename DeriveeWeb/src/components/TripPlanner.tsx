@@ -966,6 +966,8 @@ export function TripPlanner({
     multimodalItineraries,
     {
       enabled: hasQueried && !isRouting && multimodalItineraries.length > 0,
+      selectedItineraryId,
+      stopNumToGtfsId: stopIdentityIndex.stopNumToGtfsId,
       onMissedTransitBoard: async (itinerary, requiredReadyTimestamp) => {
         if (!worker || itinerary.segments.length === 0) return null;
         const firstBoard = itinerary.segments[0].board_stop_id;

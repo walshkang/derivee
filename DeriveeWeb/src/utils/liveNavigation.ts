@@ -13,6 +13,7 @@ import {
   describeItinerary,
   formatHeadsign,
 } from './itineraryDisplay.ts';
+import { computeHeldRemainingMinutes } from '../routing/routingTrust.ts';
 import { getRouteBadge } from './routeBadge.ts';
 
 export interface LiveNavigationLeg {
@@ -250,11 +251,10 @@ export function getLiveRemainingMinutes(
   nowEpochSec: number,
   fallbackDurationMinutes: number
 ): number {
-  const isEpochTimestamp = arrivalTimeSec > 1_000_000_000;
-  if (isEpochTimestamp) {
-    const diffMin = Math.round((arrivalTimeSec - nowEpochSec) / 60);
-    if (diffMin > 0 && diffMin <= 360) return diffMin;
-  }
-  const planned = Math.round((arrivalTimeSec - departureTimeSec) / 60);
-  return Math.max(1, planned || fallbackDurationMinutes || 1);
+  return computeHeldRemainingMinutes(
+    arrivalTimeSec,
+    departureTimeSec,
+    nowEpochSec,
+    fallbackDurationMinutes
+  );
 }
