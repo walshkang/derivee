@@ -64,6 +64,11 @@ export function TransitOverlays({
   const [selectedStation, setSelectedStation] = useState<{ id: string; name: string } | null>(null);
   const popupRef = useRef<Popup | null>(null);
   const linesGeojsonRef = useRef<any>(null);
+  const onSelectStationRef = useRef(onSelectStation);
+  const preInstallMissingSlugsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    onSelectStationRef.current = onSelectStation;
+  }, [onSelectStation]);
 
   useEffect(() => {
     if (!map) return;
@@ -94,9 +99,14 @@ export function TransitOverlays({
             }
           },
           fetchPreInstallGeoJson: async (citySlug) => {
+            if (preInstallMissingSlugsRef.current.has(citySlug)) return null;
             const res = await fetch(`/api/transit-lines?city=${encodeURIComponent(citySlug)}`, {
               signal: abortController.signal,
             });
+            if (res.status === 404) {
+              preInstallMissingSlugsRef.current.add(citySlug);
+              return null;
+            }
             if (!res.ok) return null;
             const ct = res.headers.get('content-type') || '';
             if (!ct.includes('json')) return null;
@@ -196,8 +206,8 @@ export function TransitOverlays({
           const coords = geom.coordinates.slice() as [number, number];
 
           setSelectedStation({ id, name });
-          if (onSelectStation) {
-            onSelectStation({ id, name });
+          if (onSelectStationRef.current) {
+            onSelectStationRef.current({ id, name });
           }
 
           if (popupRef.current) {
@@ -352,7 +362,7 @@ export function TransitOverlays({
         if (map.getSource(TRANSIT_LINES_SOURCE_ID)) map.removeSource(TRANSIT_LINES_SOURCE_ID);
       }
     };
-  }, [map, slug, isPackInstalled, onSelectStation]);
+  }, [map, slug, isPackInstalled]);
 
   useEffect(() => {
     if (!map || !onPickMapPoint) return;
