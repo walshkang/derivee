@@ -5,6 +5,14 @@ import {
   getCacheKeyForStreetLeg,
   reconcileStreetLegsWithItinerary,
 } from '../routing/streetRouting.ts';
+import {
+  assignParetoTags,
+  getItineraryCorridorSignature,
+  getItinerarySummaryKey,
+  resolveStableItinerarySelection,
+  type StableSelectionIntent,
+  type StableSelectionResult,
+} from '../routing/routingTrust.ts';
 import type {
   MultimodalItinerary,
   StreetLegHydrationResult,
@@ -138,8 +146,15 @@ function gatherStreetLegs(itin: MultimodalItinerary): StreetLegSpec[] {
   return out;
 }
 
+export interface MergeHydratedSelectionOptions {
+  intent?: StableSelectionIntent;
+  isHydrating?: boolean;
+  stopNumToGtfsId?: Map<number, string>;
+}
+
 /**
- * Pure helper to merge hydrated street results across itineraries with 90s Pareto hysteresis.
+ * Pure helper to merge hydrated street results across itineraries with 90s Pareto hysteresis
+ * and unique 'Fastest' / 'Fastest transit' tagging.
  */
 export function mergeHydratedItineraries(
   phase1Itineraries: MultimodalItinerary[],
@@ -168,11 +183,66 @@ export function mergeHydratedItineraries(
     return diffSec || a.itin.transferCount - b.itin.transferCount;
   });
 
-  return merged.map((m) => m.itin);
+  return assignParetoTags(merged.map((m) => m.itin));
+}
+
+/**
+ * ADR-007: Merge hydrated street results while keeping the user's selected corridor locked
+ * across re-ranks and live hydration (skipping fallback while `isHydrating` is true).
+ */
+export function mergeHydratedItinerariesWithSelection(
+  phase1Itineraries: MultimodalItinerary[],
+  hydratedMap: Record<string, StreetLegHydrationResult>,
+  resnappedByItineraryId?: Record<string, MultimodalItinerary>,
+  selectionOptions?: MergeHydratedSelectionOptions
+): {
+  itineraries: MultimodalItinerary[];
+  selection: StableSelectionResult;
+} {
+  const itineraries = mergeHydratedItineraries(
+    phase1Itineraries,
+    hydratedMap,
+    resnappedByItineraryId
+  );
+  const intent = selectionOptions?.intent;
+  if (!intent || itineraries.length === 0) {
+    return {
+      itineraries,
+      selection: {
+        selected: itineraries[0] ?? null,
+        didFallback: false,
+        notice: null,
+      },
+    };
+  }
+
+  const resolved = resolveStableItinerarySelection(
+    itineraries,
+    intent.prevId,
+    intent.prevSignature,
+    intent.prevSummaryKey ?? null,
+    selectionOptions?.stopNumToGtfsId
+  );
+
+  // Skip transient fallback notices while Phase 2 hydration is still in flight
+  if (resolved.didFallback && selectionOptions?.isHydrating) {
+    return {
+      itineraries,
+      selection: {
+        selected: resolved.selected,
+        didFallback: false,
+        notice: null,
+      },
+    };
+  }
+
+  return { itineraries, selection: resolved };
 }
 
 export interface RouteHydrationOptions {
   enabled: boolean;
+  selectedItineraryId?: string | null;
+  stopNumToGtfsId?: Map<number, string>;
   onMissedTransitBoard?: (
     itinerary: MultimodalItinerary,
     requiredReadyTimestamp: number
@@ -191,6 +261,7 @@ export function useRouteHydration(
 ): {
   itineraries: MultimodalItinerary[];
   hydrationStatus: 'idle' | 'hydrating' | 'snapped' | 'offline';
+  resolvedSelection: StableSelectionResult;
 } {
   const [hydratedMap, setHydratedMap] = useState<
     Record<string, StreetLegHydrationResult>
@@ -324,10 +395,67 @@ export function useRouteHydration(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [batchSignature, options.enabled]);
 
-  const itineraries = useMemo(
-    () => mergeHydratedItineraries(phase1Itineraries, hydratedMap, resnappedMap),
-    [phase1Itineraries, hydratedMap, resnappedMap]
-  );
+  const selectedSigRef = useRef<string | null>(null);
+  const selectedSummaryRef = useRef<string | null>(null);
+  const lastExplicitIdRef = useRef<string | null>(null);
 
-  return { itineraries, hydrationStatus };
+  const { itineraries, selection: resolvedSelection } = useMemo(() => {
+    const incomingId = options.selectedItineraryId ?? null;
+    if (incomingId === null) {
+      selectedSigRef.current = null;
+      selectedSummaryRef.current = null;
+      lastExplicitIdRef.current = null;
+    } else if (incomingId !== lastExplicitIdRef.current) {
+      const explicit = phase1Itineraries.find((it) => it.id === incomingId);
+      if (explicit) {
+        selectedSigRef.current = getItineraryCorridorSignature(
+          explicit,
+          options.stopNumToGtfsId
+        );
+        selectedSummaryRef.current = getItinerarySummaryKey(
+          explicit,
+          options.stopNumToGtfsId
+        );
+        lastExplicitIdRef.current = incomingId;
+      }
+    }
+
+    const result = mergeHydratedItinerariesWithSelection(
+      phase1Itineraries,
+      hydratedMap,
+      resnappedMap,
+      {
+        intent: {
+          prevId: incomingId,
+          prevSignature: selectedSigRef.current,
+          prevSummaryKey: selectedSummaryRef.current,
+        },
+        isHydrating: hydrationStatus === 'hydrating',
+        stopNumToGtfsId: options.stopNumToGtfsId,
+      }
+    );
+
+    // ADR-007: only refresh intent refs when locked on cleanly (never overwrite during fallback)
+    if (result.selection.selected && !result.selection.didFallback && incomingId !== null) {
+      selectedSigRef.current = getItineraryCorridorSignature(
+        result.selection.selected,
+        options.stopNumToGtfsId
+      );
+      selectedSummaryRef.current = getItinerarySummaryKey(
+        result.selection.selected,
+        options.stopNumToGtfsId
+      );
+    }
+
+    return result;
+  }, [
+    phase1Itineraries,
+    hydratedMap,
+    resnappedMap,
+    options.selectedItineraryId,
+    options.stopNumToGtfsId,
+    hydrationStatus,
+  ]);
+
+  return { itineraries, hydrationStatus, resolvedSelection };
 }

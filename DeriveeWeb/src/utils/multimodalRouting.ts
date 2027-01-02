@@ -8,6 +8,7 @@ import {
 import { buildBikeCandidates } from '../routing/bikeCandidates.ts';
 import { findOutagesForItinerary } from '../routing/accessibility.ts';
 import { computeItineraryCoaching } from '../routing/boardingCoach.ts';
+import { assignParetoTags } from '../routing/routingTrust.ts';
 import {
   areItinerariesIdentical,
   countTransfers,
@@ -733,8 +734,10 @@ export async function planMultimodalRoutes(
     }
   }
 
-  const combined = [...directWalkCards, ...finalTransit, ...bikeCards].sort(
-    (a, b) => a.arrivalTime - b.arrivalTime || a.transferCount - b.transferCount
+  const combined = assignParetoTags(
+    [...directWalkCards, ...finalTransit, ...bikeCards].sort(
+      (a, b) => a.arrivalTime - b.arrivalTime || a.transferCount - b.transferCount
+    )
   );
 
   return {
