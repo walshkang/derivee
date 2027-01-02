@@ -8,6 +8,7 @@ import {
   type StreetRoutingEnv,
 } from './street.ts';
 import { getLiveCitiBikeDocks, getLiveMtaEquipmentOutages, searchNycPlacesGeocode } from './live.ts';
+import { ALERTS_CACHE_CONTROL, getLiveMtaServiceAlerts } from './alerts.ts';
 
 export interface Env extends StreetRoutingEnv {
   PACK: R2Bucket;
@@ -168,6 +169,14 @@ export default {
       const data = await getLiveMtaEquipmentOutages();
       return jsonResponse(data, 200, origin, {
         'Cache-Control': 'public, max-age=30, stale-while-revalidate=60',
+      });
+    }
+
+    // 2.36 Live MTA Service Alerts: GET /api/live/alerts (zero KV, caches.default; /api/live/mta deferred)
+    if (url.pathname === '/api/live/alerts' && request.method === 'GET') {
+      const data = await getLiveMtaServiceAlerts();
+      return jsonResponse(data, 200, origin, {
+        'Cache-Control': ALERTS_CACHE_CONTROL,
       });
     }
 
