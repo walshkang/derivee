@@ -11,6 +11,8 @@ import type {
 
 export interface HealthResponse {
   ok: true;
+  city?: string;
+  timestamp?: number;
   streetRoutingProvider?: StreetProvider;
 }
 
@@ -26,8 +28,29 @@ export interface MtaOutagesFeedResponse {
   outages: EquipmentOutage[];
 }
 
+export interface ServiceAlertItem {
+  id: string;
+  routeIds: string[];
+  header: string;
+  description?: string;
+  severity: 'info' | 'warning' | 'severe';
+  effect?: string;
+  activePeriodStart?: number;
+  activePeriodEnd?: number;
+}
+
+export interface MtaAlertsFeedResponse {
+  source: 'live-mta-alerts' | 'offline-fallback';
+  updatedAt: number;
+  alerts: ServiceAlertItem[];
+}
+
+export interface GeocodePlaceResult extends PlaceGeocodeItem {
+  borough?: string;
+}
+
 export interface GeocodeSearchResponse {
-  results: Array<PlaceGeocodeItem & { borough?: string }>;
+  results: GeocodePlaceResult[];
   error?: string;
 }
 

@@ -6,7 +6,13 @@ import {
   getConfiguredStreetProvider,
   handleStreetRouteBatch,
 } from '../src/street.ts';
-import { getLiveCitiBikeDocks, getLiveMtaEquipmentOutages, searchNycPlacesGeocode } from '../src/live.ts';
+import {
+  formatNominatimCategory,
+  GEOCODE_USER_AGENT,
+  getLiveCitiBikeDocks,
+  getLiveMtaEquipmentOutages,
+  searchNycPlacesGeocode,
+} from '../src/live.ts';
 
 function encodePolyline6(points: Array<[number, number]>): string {
   // Helper accepting [lng, lat] points
@@ -214,16 +220,57 @@ describe('CF Worker Street, Citi Bike & Geocode Endpoints (Wave M-S2)', () => {
     assert.equal(feed.docks[0].docksAvailable, 12);
   });
 
-  it('validates and transforms NYC geocoding queries', async () => {
+  it('validates and transforms NYC geocoding queries with addressdetails=1 and 300s edge caching', async () => {
     const shortRes = await searchNycPlacesGeocode('a');
     assert.ok(shortRes.error);
     assert.equal(shortRes.results.length, 0);
 
-    const mockFetch: typeof fetch = async () =>
-      new Response(
+    assert.equal(formatNominatimCategory('coffee_shop'), 'Coffee Shop');
+    assert.equal(formatNominatimCategory('house'), null);
+    assert.equal(formatNominatimCategory('building'), null);
+    assert.equal(formatNominatimCategory('yes'), null);
+    assert.equal(formatNominatimCategory(undefined), null);
+
+    let fetchCount = 0;
+    let seenUrl = '';
+    let seenUserAgent = '';
+    const mockFetch: typeof fetch = async (input, init) => {
+      fetchCount++;
+      seenUrl = String(input);
+      seenUserAgent = String((init?.headers as Record<string, string>)?.['User-Agent'] ?? '');
+      return new Response(
         JSON.stringify([
           {
             place_id: 999,
+            name: 'Tip-Top',
+            type: 'bar',
+            category: 'amenity',
+            display_name: 'Tip-Top, 432 Franklin Ave, Bedford-Stuyvesant, Brooklyn, New York',
+            lat: '40.6849',
+            lon: '-73.9557',
+            address: {
+              house_number: '432',
+              road: 'Franklin Ave',
+              neighbourhood: 'Bedford-Stuyvesant',
+              borough: 'Brooklyn',
+            },
+          },
+          {
+            place_id: 1000,
+            name: 'Residential Spot',
+            type: 'house',
+            category: 'building',
+            display_name: '100 Main St, Williamsburg, Kings County, New York',
+            lat: '40.715',
+            lon: '-73.96',
+            address: {
+              house_number: '100',
+              road: 'Main St',
+              suburb: 'Williamsburg',
+            },
+          },
+          {
+            place_id: 1001,
             name: 'McCarren Park',
             display_name: 'McCarren Park, Williamsburg, Kings County, New York',
             lat: '40.7205',
@@ -232,12 +279,42 @@ describe('CF Worker Street, Citi Bike & Geocode Endpoints (Wave M-S2)', () => {
         ]),
         { status: 200 }
       );
+    };
 
-    const geoRes = await searchNycPlacesGeocode('McCarren', mockFetch);
+    const store = new Map<string, Response>();
+    const mockCache = {
+      async match(req: RequestInfo | URL) {
+        const key = typeof req === 'string' ? req : req instanceof URL ? req.href : req.url;
+        return store.get(key)?.clone();
+      },
+      async put(req: RequestInfo | URL, res: Response) {
+        const key = typeof req === 'string' ? req : req instanceof URL ? req.href : req.url;
+        store.set(key, res.clone());
+      },
+    } as unknown as Cache;
+
+    const geoRes = await searchNycPlacesGeocode('Tip-Top', mockFetch, { cache: mockCache });
+    assert.equal(fetchCount, 1);
+    assert.match(seenUrl, /addressdetails=1/);
+    assert.equal(seenUserAgent, GEOCODE_USER_AGENT);
     assert.equal(geoRes.error, undefined);
-    assert.equal(geoRes.results.length, 1);
-    assert.equal(geoRes.results[0].name, 'McCarren Park');
+    assert.equal(geoRes.results.length, 3);
+    assert.equal(geoRes.results[0].name, 'Tip-Top');
+    assert.equal(geoRes.results[0].subtitle, 'Bar · 432 Franklin Ave');
+    assert.equal(geoRes.results[0].borough, 'Brooklyn');
     assert.equal(geoRes.results[0].source, 'geocode');
+    assert.equal(geoRes.results[1].subtitle, '100 Main St · Williamsburg');
+    assert.equal(geoRes.results[1].borough, 'Williamsburg');
+    assert.equal(geoRes.results[2].subtitle, 'Williamsburg, Kings County');
+
+    // Verify 300s Cache-Control header stored in edge cache
+    const cachedEntry = Array.from(store.values())[0];
+    assert.equal(cachedEntry?.headers.get('Cache-Control'), 'public, max-age=300');
+
+    // Second normalized query hits edge cache without upstream fetch
+    const hitRes = await searchNycPlacesGeocode('  tip-top  ', mockFetch, { cache: mockCache });
+    assert.equal(fetchCount, 1);
+    assert.equal(hitRes.results.length, 3);
   });
 
   it('serves GET /api/delta from R2 pwa-reliability-{city}.json and degrades cleanly when absent', async () => {

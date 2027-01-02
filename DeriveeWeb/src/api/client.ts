@@ -2,6 +2,7 @@ import type {
   CitiBikeFeedResponse,
   DeltaResponse,
   GeocodeSearchResponse,
+  MtaAlertsFeedResponse,
   MtaOutagesFeedResponse,
   StreetRouteBatchRequest,
   StreetRouteBatchResponse,
@@ -28,6 +29,12 @@ export function fetchLiveMtaOutages(
   signal?: AbortSignal
 ): Promise<MtaOutagesFeedResponse | null> {
   return getJson<MtaOutagesFeedResponse>('/api/live/ene', signal);
+}
+
+export function fetchLiveMtaAlerts(
+  signal?: AbortSignal
+): Promise<MtaAlertsFeedResponse | null> {
+  return getJson<MtaAlertsFeedResponse>('/api/live/alerts', signal);
 }
 
 export async function searchOnlinePlaces(

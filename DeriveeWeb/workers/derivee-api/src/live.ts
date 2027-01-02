@@ -153,9 +153,51 @@ export async function getLiveCitiBikeDocks(
   }
 }
 
+const GEOCODE_CACHE_TTL_SEC = 300;
+export const GEOCODE_USER_AGENT =
+  'DeriveeWebPWA/1.0 (https://derivee.app; transit-navigator)';
+
+const NOMINATIM_CATEGORY_SKIP = new Set([
+  'yes',
+  'house',
+  'building',
+  'residential',
+  'street',
+  'road',
+  'unclassified',
+  'tertiary',
+  'secondary',
+  'primary',
+]);
+
+export function formatNominatimCategory(raw?: string): string | null {
+  if (!raw) return null;
+  const norm = raw.toLowerCase();
+  if (NOMINATIM_CATEGORY_SKIP.has(norm)) return null;
+  return norm
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function getEdgeCache(override?: Cache | null): Cache | null {
+  if (override !== undefined) return override;
+  try {
+    return (caches as unknown as { default?: Cache })?.default ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function buildGeocodeCacheRequest(normalizedQuery: string): Request {
+  return new Request(
+    `https://cache.derivee.internal/geocode/${encodeURIComponent(normalizedQuery)}`
+  );
+}
+
 export async function searchNycPlacesGeocode(
   rawQuery: string,
-  fetchFn: typeof fetch = fetch
+  fetchFn: typeof fetch = fetch,
+  options?: { bypassCache?: boolean; cache?: Cache | null }
 ): Promise<GeocodeSearchResponse> {
   const q = rawQuery.trim();
   if (q.length < 2 || q.length > 100) {
@@ -165,10 +207,26 @@ export async function searchNycPlacesGeocode(
     };
   }
 
+  const normalizedQuery = q.toLowerCase().replace(/\s+/g, ' ');
+  const edgeCache = getEdgeCache(options?.cache);
+  const cacheReq = buildGeocodeCacheRequest(normalizedQuery);
+
+  if (!options?.bypassCache && edgeCache) {
+    try {
+      const hit = await edgeCache.match(cacheReq);
+      if (hit) {
+        return (await hit.json()) as GeocodeSearchResponse;
+      }
+    } catch {
+      // Ignore cache read failures and proceed to upstream fetch
+    }
+  }
+
   try {
     const params = new URLSearchParams({
       q,
       format: 'jsonv2',
+      addressdetails: '1',
       limit: '5',
       countrycodes: 'us',
       viewbox: '-74.26,40.92,-73.70,40.48',
@@ -176,7 +234,7 @@ export async function searchNycPlacesGeocode(
     });
     const url = `https://nominatim.openstreetmap.org/search?${params.toString()}`;
     const upstream = await fetchWithTimeout(url, 3200, fetchFn, {
-      'User-Agent': 'DeriveeWebPWA/1.0 (offline-transit-navigator)',
+      'User-Agent': GEOCODE_USER_AGENT,
       Accept: 'application/json',
     });
     if (!upstream.ok) {
@@ -186,8 +244,18 @@ export async function searchNycPlacesGeocode(
       place_id: number;
       display_name: string;
       name?: string;
+      type?: string;
+      category?: string;
       lat: string;
       lon: string;
+      address?: {
+        house_number?: string;
+        road?: string;
+        neighbourhood?: string;
+        suburb?: string;
+        borough?: string;
+        city?: string;
+      };
     }>;
 
     const results = rows
@@ -196,11 +264,31 @@ export async function searchNycPlacesGeocode(
         const lng = Number(row.lon);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
         const parts = row.display_name.split(',').map((s) => s.trim());
+        const street = [row.address?.house_number, row.address?.road]
+          .filter(Boolean)
+          .join(' ');
+        const catLabel =
+          formatNominatimCategory(row.type) ??
+          formatNominatimCategory(row.category);
+        const areaLabel =
+          row.address?.neighbourhood ||
+          row.address?.suburb ||
+          row.address?.borough ||
+          parts[2] ||
+          'NYC';
+        const subtitle =
+          catLabel && street
+            ? `${catLabel} · ${street}`
+            : street
+              ? `${street} · ${areaLabel}`
+              : catLabel
+                ? `${catLabel} · ${areaLabel}`
+                : parts.slice(1, 3).join(', ') || 'New York Metro';
         return {
           id: `geo-${row.place_id}`,
           name: row.name || parts[0] || q,
-          subtitle: parts.slice(1, 3).join(', ') || 'New York Metro',
-          borough: parts[2] || 'NYC',
+          subtitle,
+          borough: row.address?.borough || row.address?.suburb || parts[2] || 'NYC',
           lat,
           lng,
           source: 'geocode' as const,
@@ -208,7 +296,25 @@ export async function searchNycPlacesGeocode(
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
 
-    return { results };
+    const payload: GeocodeSearchResponse = { results };
+    if (edgeCache) {
+      try {
+        await edgeCache.put(
+          cacheReq,
+          new Response(JSON.stringify(payload), {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json',
+              'Cache-Control': `public, max-age=${GEOCODE_CACHE_TTL_SEC}`,
+            },
+          })
+        );
+      } catch {
+        // Ignore cache write failures
+      }
+    }
+
+    return payload;
   } catch {
     return { results: [] };
   }
