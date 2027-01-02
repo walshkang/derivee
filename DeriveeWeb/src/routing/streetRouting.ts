@@ -6,6 +6,7 @@ import {
   getNycMinutesSinceMidnight,
   haversineMeters,
 } from './geoMath.ts';
+import { getCityTransitConfig } from './cityTransitConfig.ts';
 import type {
   BikeDock,
   Coordinates,
@@ -58,6 +59,7 @@ type Polyline2D = Array<[number, number]>; // [lng, lat]
 /** Simplified water-barrier centerlines covering all major NYC/NJ waterway obstacles. */
 export const WATER_BARRIERS: Record<WaterBarrierId, Polyline2D> = {
   hudson_river: [
+    [-74.022, 40.660],
     [-74.022, 40.675],
     [-74.021, 40.705],
     [-74.018, 40.734],
@@ -69,6 +71,8 @@ export const WATER_BARRIERS: Record<WaterBarrierId, Polyline2D> = {
     [-73.938, 40.882],
   ],
   east_river: [
+    [-74.022, 40.660],
+    [-74.016, 40.674],
     [-74.009, 40.688],
     [-74.001, 40.703],
     [-73.995, 40.706],
@@ -485,13 +489,26 @@ function segmentIntersectsPolyline(
   return false;
 }
 
+export function getCityWaterBarriers(
+  cityId?: string
+): Partial<Record<WaterBarrierId, Polyline2D>> {
+  return getCityTransitConfig(cityId).cityId === 'nyc' ? WATER_BARRIERS : {};
+}
+
+export function getCityBridgePortals(cityId?: string): BridgePortal[] {
+  return getCityTransitConfig(cityId).cityId === 'nyc' ? NYC_BRIDGE_PORTALS : [];
+}
+
 /**
- * Checks whether a straight line between `a` and `b` crosses a major NYC water barrier.
+ * Checks whether a straight line between `a` and `b` crosses a configured water barrier.
+ * Non-NYC cities fall back cleanly to zero NYC water barriers.
  */
 export function segmentsCrossBarrier(
   a: Coordinates,
-  b: Coordinates
+  b: Coordinates,
+  cityId?: string
 ): { blocked: boolean; barrier?: WaterBarrierId } {
+  const barriers = getCityWaterBarriers(cityId);
   const order: WaterBarrierId[] = [
     'hudson_river',
     'east_river',
@@ -500,7 +517,8 @@ export function segmentsCrossBarrier(
     'gowanus_canal',
   ];
   for (const id of order) {
-    if (segmentIntersectsPolyline(a, b, WATER_BARRIERS[id])) {
+    const poly = barriers[id];
+    if (poly && segmentIntersectsPolyline(a, b, poly)) {
       return { blocked: true, barrier: id };
     }
   }
@@ -753,8 +771,10 @@ export function computeOfflineStreetLeg(params: {
   /** Optional minutes since midnight (0..1439) or derived from departureUnixSeconds. */
   timeMinutes?: number;
   departureUnixSeconds?: number;
+  /** Optional city configuration key (defaults to 'nyc'). */
+  cityId?: string;
 }): StreetLegHydrationResult {
-  const { key, mode, from, to, avoidStairs, timeMinutes, departureUnixSeconds } = params;
+  const { key, mode, from, to, avoidStairs, timeMinutes, departureUnixSeconds, cityId } = params;
   const effectiveMin =
     timeMinutes !== undefined
       ? timeMinutes
@@ -763,7 +783,7 @@ export function computeOfflineStreetLeg(params: {
         : 12 * 60;
   const hour = Math.floor((((effectiveMin % 1440) + 1440) % 1440) / 60);
 
-  const barrierCheck = segmentsCrossBarrier(from, to);
+  const barrierCheck = segmentsCrossBarrier(from, to, cityId);
 
   // 1. Water Barrier Handling
   if (barrierCheck.blocked && barrierCheck.barrier) {
@@ -786,7 +806,7 @@ export function computeOfflineStreetLeg(params: {
       }
     }
 
-    let candidates = NYC_BRIDGE_PORTALS.filter((p) => {
+    let candidates = getCityBridgePortals(cityId).filter((p) => {
       if (p.barrier !== barrier) return false;
       if (mode !== 'walk' && !p.allowsBike) return false;
       if (p.openHour !== undefined && p.closeHour !== undefined) {

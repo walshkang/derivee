@@ -3,6 +3,7 @@ import {
   makeStreetLegCacheKey,
   streetDurationSeconds,
 } from '../../../src/routing/streetRouting.ts';
+import { isValidCoordForCity } from '../../../src/routing/cityTransitConfig.ts';
 import type {
   Coordinates,
   StreetLegHydrationResult,
@@ -164,16 +165,7 @@ export function decodePolyline6(encoded: string): Array<[number, number]> {
 }
 
 export function isValidNycCoord(lat: unknown, lng: unknown): boolean {
-  return (
-    typeof lat === 'number' &&
-    typeof lng === 'number' &&
-    Number.isFinite(lat) &&
-    Number.isFinite(lng) &&
-    lat >= 40.45 &&
-    lat <= 41.05 &&
-    lng >= -74.35 &&
-    lng <= -73.6
-  );
+  return isValidCoordForCity(lat, lng, 'nyc');
 }
 
 export function isValidStreetMode(mode: unknown): mode is StreetRouteMode {
