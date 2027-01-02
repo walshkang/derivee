@@ -26,6 +26,9 @@ export interface CityTransitConfig {
   defaultConsistZones: CityConsistZone[];
   consistZonesByRoute: Record<string, CityConsistZone[]>;
   consistZonesByPrefix: Array<{ prefix: string; zones: CityConsistZone[] }>;
+  northSouthRouteIds: string[];
+  eastWestRouteIds: string[];
+  compactHeadsignReplacements: Array<[string, string]>;
 }
 
 const TEN_CAR_ZONES: CityConsistZone[] = [
@@ -89,6 +92,29 @@ export const NYC_TRANSIT_CONFIG: CityTransitConfig = {
     { prefix: 'LIRR', zones: EIGHT_CAR_ZONES },
     { prefix: 'MNR', zones: EIGHT_CAR_ZONES },
   ],
+  northSouthRouteIds: ['1', '2', '3', '4', '5', '6', '6X', 'A', 'C', 'B', 'D', 'G', 'N', 'Q', 'R', 'W'],
+  eastWestRouteIds: ['7', '7X', 'E', 'F', 'FX', 'J', 'Z', 'L', 'M', 'GS', 'S'],
+  compactHeadsignReplacements: [
+    ['Jamaica Center–Parsons/Archer', 'Jamaica Ctr'],
+    ['Astoria–Ditmars Blvd', 'Astoria–Ditmars'],
+    ['Coney Island–Stillwell Ave', 'Coney Island'],
+    ['Coney Island–Stillwell Av', 'Coney Island'],
+    ['Brooklyn Bridge–City Hall', 'Brooklyn Bridge'],
+    ['Pelham Bay Park', 'Pelham Bay'],
+    ['Whitehall St–South Ferry', 'South Ferry'],
+    ['World Trade Center', 'WTC'],
+    ['Forest Hills–71 Ave', 'Forest Hills'],
+    ['Forest Hills–71 Av', 'Forest Hills'],
+    ['Middle Village–Metropolitan Av', 'Middle Village'],
+    ['Middle Village–Metropolitan Ave', 'Middle Village'],
+    ['Bay Ridge–95 St', 'Bay Ridge'],
+    ['Bedford Park Blvd', 'Bedford Park'],
+    ['–Stillwell Ave', ''],
+    ['–Stillwell Av', ''],
+    ['–Rockaway Pkwy', ''],
+    ['–Brooklyn College', ''],
+    ['–242 St', ''],
+  ],
 };
 
 export const DEFAULT_TRANSIT_CONFIG: CityTransitConfig = {
@@ -101,6 +127,9 @@ export const DEFAULT_TRANSIT_CONFIG: CityTransitConfig = {
   ],
   consistZonesByRoute: {},
   consistZonesByPrefix: [],
+  northSouthRouteIds: [],
+  eastWestRouteIds: [],
+  compactHeadsignReplacements: [],
 };
 
 const CITY_CONFIG_BY_ID: Record<string, CityTransitConfig> = {
@@ -135,4 +164,39 @@ export function isValidCoordForCity(
     lng >= bounds.minLng &&
     lng <= bounds.maxLng
   );
+}
+
+/**
+ * Resolve canonical travel axis ('ns' | 'ew') for a route behind CityTransitConfig
+ * (ported from Vneon 26fb887; non-NYC cities return null unless configured).
+ */
+export function getRouteAxisKind(
+  routeId: string | undefined,
+  cityId?: string
+): 'ns' | 'ew' | null {
+  if (!routeId) return null;
+  const upper = routeId.trim().toUpperCase();
+  const cfg = getCityTransitConfig(cityId);
+  if (cfg.northSouthRouteIds.includes(upper)) return 'ns';
+  if (cfg.eastWestRouteIds.includes(upper)) return 'ew';
+  return null;
+}
+
+/**
+ * Compact verbose terminal headsigns for tight mobile/hub cards behind CityTransitConfig
+ * (ported from Vneon 26fb887).
+ */
+export function formatCompactHeadsign(
+  raw: string | undefined,
+  cityId?: string
+): string {
+  if (!raw) return '';
+  let text = raw.replace(/\s*\(Nonstop[^)]*\)/gi, '').trim();
+  const cfg = getCityTransitConfig(cityId);
+  for (const [from, to] of cfg.compactHeadsignReplacements) {
+    if (text.includes(from)) {
+      text = text.replace(from, to);
+    }
+  }
+  return text.replace(/\s+/g, ' ').trim();
 }

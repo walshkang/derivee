@@ -1,8 +1,10 @@
+import { Fragment } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { RouteItem, RoutePatternEntry, StopItem } from '../types/routing';
 import type { MultimodalItinerary } from '../types/streetRouting';
 import {
   buildLiveNavigationLegs,
+  computeLegWaitMinutes,
   computeNextLiveStep,
   computePrevLiveStep,
   formatTurnDistance,
@@ -70,10 +72,7 @@ export function LiveGoView({
     cursor.legIndex >= legs.length - 1 &&
     (activeLeg.steps.length <= 1 || cursor.stepIndex >= activeLeg.steps.length - 1);
 
-  const stepEyebrow =
-    activeLeg.steps.length > 1
-      ? `Step ${cursor.stepIndex + 1}/${activeLeg.steps.length}`
-      : `Leg ${cursor.legIndex + 1}/${legs.length}`;
+  const stepEyebrow = `LEG ${cursor.legIndex + 1}/${legs.length}`;
 
   const modeTitle =
     activeLeg.mode === 'walk'
@@ -214,7 +213,7 @@ export function LiveGoView({
             {activeLeg.advisory && <p class="live-go-advisory-warn">⚠ {activeLeg.advisory}</p>}
             {!isTransitLeg && (isOffline || activeLeg.hydrationStatus === 'offline') && (
               <p class="live-go-advisory-note">
-                Estimated NYC grid street route (offline-ready)
+                Estimated street route (offline)
               </p>
             )}
           </div>
@@ -274,24 +273,32 @@ export function LiveGoView({
         {legs.map((leg, idx) => {
           const isCurrent = idx === cursor.legIndex;
           const badge = leg.kind === 'transit' ? getRouteBadge(leg.routeId, routesMap) : null;
+          const nextLeg = idx + 1 < legs.length ? legs[idx + 1] : null;
+          const waitMin = nextLeg ? computeLegWaitMinutes(leg, nextLeg) : null;
           return (
-            <button
-              key={leg.id}
-              type="button"
-              class={`live-go-leg-chip ${isCurrent ? 'active' : ''}`}
-              aria-current={isCurrent ? 'step' : undefined}
-              onClick={() => setCursor({ legIndex: idx, stepIndex: 0 })}
-            >
-              <span>
-                {leg.mode === 'walk'
-                  ? `Walk ${leg.durationMinutes}m`
-                  : leg.mode === 'bike'
-                    ? `Bike ${leg.durationMinutes}m`
-                    : leg.mode === 'ebike'
-                      ? `E-Bike ${leg.durationMinutes}m`
-                      : `${badge?.label ?? 'Transit'} · ${leg.durationMinutes}m`}
-              </span>
-            </button>
+            <Fragment key={leg.id}>
+              <button
+                type="button"
+                class={`live-go-leg-chip ${isCurrent ? 'active' : ''}`}
+                aria-current={isCurrent ? 'step' : undefined}
+                onClick={() => setCursor({ legIndex: idx, stepIndex: 0 })}
+              >
+                <span>
+                  {leg.mode === 'walk'
+                    ? `Walk ${leg.durationMinutes}m`
+                    : leg.mode === 'bike'
+                      ? `Bike ${leg.durationMinutes}m`
+                      : leg.mode === 'ebike'
+                        ? `E-Bike ${leg.durationMinutes}m`
+                        : `${badge?.label ?? 'Transit'} · ${leg.durationMinutes}m`}
+                </span>
+              </button>
+              {waitMin !== null && (
+                <span class="live-go-wait-pill">
+                  +{waitMin}m wait
+                </span>
+              )}
+            </Fragment>
           );
         })}
       </div>

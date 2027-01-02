@@ -2,10 +2,13 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildLiveNavigationLegs,
+  computeLegWaitMinutes,
   computeNextLiveStep,
   computePrevLiveStep,
   formatTurnDistance,
 } from '../liveNavigation.ts';
+import { getDisambiguatedStopName } from '../stopIdentity.ts';
+import { formatCompactHeadsign, getRouteAxisKind } from '../../routing/cityTransitConfig.ts';
 import type { MultimodalItinerary } from '../../types/streetRouting.ts';
 import type { StopItem, RouteItem } from '../../types/routing.ts';
 
@@ -131,5 +134,67 @@ describe('liveNavigation leg projection and stepping', () => {
     assert.equal(formatTurnDistance(250), '250 m');
     assert.equal(formatTurnDistance(1610), '1.0 mi');
     assert.equal(formatTurnDistance(0), '—');
+  });
+
+  it('computes +Xm wait pills between consecutive Live Go legs including midnight wrap', () => {
+    assert.equal(
+      computeLegWaitMinutes({ arrivalTime: 36240 }, { departureTime: 36480 }),
+      4
+    );
+    assert.equal(
+      computeLegWaitMinutes({ arrivalTime: 36240 }, { departureTime: 36255 }),
+      null
+    );
+    assert.equal(
+      computeLegWaitMinutes(
+        { arrivalTime: 23 * 3600 + 58 * 60 },
+        { departureTime: 3 * 60 }
+      ),
+      5
+    );
+  });
+
+  it('disambiguates duplicate station names and compacts headsigns/axes behind CityTransitConfig (26fb887 delta)', () => {
+    const canalStops = [
+      { id: 1, name: 'Canal St', gtfs_id: 'Q01' },
+      { id: 2, name: 'Canal St', gtfs_id: '135' },
+      { id: 3, name: 'Canal St', gtfs_id: 'A34' },
+      { id: 4, name: 'Bedford Av', gtfs_id: 'L08' },
+    ];
+    const routesByStop = new Map<string, string[]>([
+      ['Q01', ['J', 'Z', 'N', 'Q', 'R', 'W', '6', '6X']],
+      ['135', ['1']],
+      ['A34', ['A', 'C', 'E']],
+      ['L08', ['L']],
+    ]);
+
+    assert.equal(
+      getDisambiguatedStopName(canalStops[0], canalStops, routesByStop),
+      'Canal St (J/Z/N/Q/R/W/6)'
+    );
+    assert.equal(
+      getDisambiguatedStopName(canalStops[1], canalStops, routesByStop),
+      'Canal St (1)'
+    );
+    assert.equal(
+      getDisambiguatedStopName(canalStops[3], canalStops, routesByStop),
+      'Bedford Av'
+    );
+    assert.equal(
+      getDisambiguatedStopName({ id: 9, name: 'Canal St (1)' }, canalStops, routesByStop),
+      'Canal St (1)'
+    );
+
+    assert.equal(getRouteAxisKind('N', 'nyc'), 'ns');
+    assert.equal(getRouteAxisKind('6', 'nyc'), 'ns');
+    assert.equal(getRouteAxisKind('7', 'nyc'), 'ew');
+    assert.equal(getRouteAxisKind('N', 'bos'), null);
+
+    assert.equal(formatCompactHeadsign('Jamaica Center–Parsons/Archer', 'nyc'), 'Jamaica Ctr');
+    assert.equal(formatCompactHeadsign('Coney Island–Stillwell Ave (Nonstop)', 'nyc'), 'Coney Island');
+    assert.equal(
+      formatCompactHeadsign('Jamaica Center–Parsons/Archer', 'bos'),
+      'Jamaica Center–Parsons/Archer'
+    );
   });
 });

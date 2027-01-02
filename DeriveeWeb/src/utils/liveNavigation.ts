@@ -258,3 +258,20 @@ export function getLiveRemainingMinutes(
     fallbackDurationMinutes
   );
 }
+
+/**
+ * Compute whole-minute wait time between consecutive Live Go legs (returns null when < 1m or invalid).
+ */
+export function computeLegWaitMinutes(
+  prevLeg: Pick<LiveNavigationLeg, 'arrivalTime'>,
+  nextLeg: Pick<LiveNavigationLeg, 'departureTime'>
+): number | null {
+  let diffSec = nextLeg.departureTime - prevLeg.arrivalTime;
+  const isEpoch = prevLeg.arrivalTime > 1_000_000_000;
+  if (!isEpoch && diffSec < -12 * 3600) {
+    diffSec += 24 * 3600;
+  }
+  const waitMin = Math.round(diffSec / 60);
+  if (waitMin < 1 || waitMin > 120) return null;
+  return waitMin;
+}
