@@ -15,11 +15,13 @@ import type { InstalledPackState } from './types/pack';
 import type { StreetLegSpec } from './types/streetRouting';
 import { isPackDismissed, setPackDismissed } from './utils/opfs';
 import {
+  enrichFavoritesWithStops,
   loadFavorites,
   persistFavorites,
   toggleFavoriteItem,
   type SavedFavorite,
 } from './utils/favorites';
+import type { StopItem } from './types/routing';
 import { useTheme } from './hooks/useTheme';
 import type { Map } from 'maplibre-gl';
 
@@ -51,6 +53,17 @@ export function App() {
       const next = toggleFavoriteItem(prev, item);
       persistFavorites(next);
       return next;
+    });
+  };
+
+  const handleStopsLoaded = (loadedStopsMap: globalThis.Map<number, StopItem>) => {
+    setFavorites((prev) => {
+      const enriched = enrichFavoritesWithStops(prev, loadedStopsMap);
+      if (enriched.changed) {
+        persistFavorites(enriched.items);
+        return enriched.items;
+      }
+      return prev;
     });
   };
 
@@ -179,17 +192,21 @@ export function App() {
           onClose={() => setSelectedStation(null)}
           isFavorite={favorites.some(
             (f) =>
+              f.gtfsStopId === selectedStation.id ||
+              f.id === `stop:gtfs:${selectedStation.id}` ||
               f.id === `station:${selectedStation.id}` ||
               f.name.toLowerCase() === selectedStation.name.toLowerCase()
           )}
           onToggleFavorite={() =>
             handleToggleFavorite({
-              id: `station:${selectedStation.id}`,
+              id: `stop:gtfs:${selectedStation.id}`,
               kind: 'stop',
               name: selectedStation.name,
               subtitle: 'Subway Station',
               lat: 0,
               lng: 0,
+              gtfsStopId: selectedStation.id,
+              savedAt: Date.now(),
             })
           }
           onDirectionsToStation={() => {
@@ -235,6 +252,7 @@ export function App() {
             isOnline={isOnline}
             favorites={favorites}
             onToggleFavorite={handleToggleFavorite}
+            onStopsLoaded={handleStopsLoaded}
             requestedStationDestination={requestedStationDest}
             onInspectStation={(station) => setSelectedStation(station)}
             onFocusedRouteIdChange={setFocusedRouteId}

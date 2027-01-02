@@ -57,8 +57,10 @@ import {
   endpointToFavorite,
   favoriteToEndpoint,
   isFavoriteEndpoint,
+  resolveFavoriteStop,
   type SavedFavorite,
 } from '../utils/favorites';
+import { buildStopIdentityIndex } from '../utils/stopIdentity';
 
 export interface PickedMapPoint {
   target: 'origin' | 'dest';
@@ -72,6 +74,7 @@ interface TripPlannerProps {
   isOnline?: boolean;
   favorites?: SavedFavorite[];
   onToggleFavorite?: (item: SavedFavorite) => void;
+  onStopsLoaded?: (stopsMap: Map<number, StopItem>) => void;
   requestedStationDestination?: { id: string; name: string; ts: number } | null;
   onInspectStation?: (station: { id: string; name: string }) => void;
   onRoutesFound?: () => void;
@@ -91,6 +94,7 @@ export function TripPlanner({
   isOnline = true,
   favorites = [],
   onToggleFavorite,
+  onStopsLoaded,
   requestedStationDestination = null,
   onInspectStation,
   onRoutesFound,
@@ -140,6 +144,17 @@ export function TripPlanner({
     }
     return mapped;
   }, [stops, stopsMap, stopIndexMap, usingPackStops]);
+
+  const stopIdentityIndex = useMemo(
+    () => buildStopIdentityIndex(stopsMap),
+    [stopsMap]
+  );
+
+  useEffect(() => {
+    if (stopsMap.size > 0) {
+      onStopsLoaded?.(stopsMap);
+    }
+  }, [stopsMap]);
 
   // Route metadata from routes.json
   const [routesMap, setRoutesMap] = useState<Map<string, RouteItem>>(new Map());
@@ -999,12 +1014,16 @@ export function TripPlanner({
     stopId?: number,
     name?: string
   ): StopItem | undefined => {
-    if (stopId !== undefined && stopsMap.has(stopId)) return stopsMap.get(stopId);
     if (stationId) {
-      const bareId = stationId.replace(/^station:/, '');
-      const byGtfs = stops.find((s) => s.gtfs_id === bareId || s.gtfs_id === stationId);
-      if (byGtfs) return byGtfs;
+      const bareId = stationId.replace(/^(?:stop:gtfs:|station:)/, '');
+      const indexedNum =
+        stopIdentityIndex.gtfsIdToStopNum.get(bareId) ??
+        stopIdentityIndex.gtfsIdToStopNum.get(stationId);
+      if (indexedNum !== undefined && stopsMap.has(indexedNum)) {
+        return stopsMap.get(indexedNum);
+      }
     }
+    if (stopId !== undefined && stopsMap.has(stopId)) return stopsMap.get(stopId);
     if (name) {
       const lower = name.trim().toLowerCase();
       return stops.find((s) => s.name.toLowerCase() === lower);
@@ -1028,19 +1047,21 @@ export function TripPlanner({
   }, [requestedStationDestination?.ts, stops.length]);
 
   const handleApplyFavorite = (fav: SavedFavorite) => {
-    const matched = resolveStopByFavoriteOrStation(fav.id, fav.stopId, fav.name);
+    const matched =
+      resolveFavoriteStop(fav, stopsMap, stopIdentityIndex) ??
+      resolveStopByFavoriteOrStation(fav.gtfsStopId ?? fav.id, fav.legacyStopId, fav.name);
     if (matched) {
       handleSelectDest(matched);
       return;
     }
     setSelectedDest(null);
-    setDestEndpoint(favoriteToEndpoint(fav));
+    setDestEndpoint(favoriteToEndpoint(fav, stopsMap, stopIdentityIndex));
     setDestInput(fav.name);
     setShowDestDropdown(false);
     resetRoutes();
   };
 
-  const isDestFavorite = isFavoriteEndpoint(favorites, activeDestEndpoint);
+  const isDestFavorite = isFavoriteEndpoint(favorites, activeDestEndpoint, engineStopsMap);
 
   if (activeGoItinerary) {
     return (
