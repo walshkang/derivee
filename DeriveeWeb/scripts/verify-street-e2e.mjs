@@ -403,10 +403,15 @@ async function run() {
     const goBtn = page.locator('[data-testid="route-go-btn"]').first();
     await goBtn.click();
     await page.waitForSelector('[data-testid="live-go-view"]', { timeout: 5_000 });
+    if (process.env.QA_SCREENSHOT_DIR) {
+      await page.screenshot({ path: path.join(process.env.QA_SCREENSHOT_DIR, 'e2e_mobile_live_go.png') });
+    }
+    const eyebrowText = await page.locator('.live-go-eyebrow').textContent();
+    assert.match(eyebrowText ?? '', /LEG\s+\d+\/\d+/, `Expected unified LEG X/Y counter, got: ${eyebrowText}`);
     await page.getByRole('button', { name: /Next Step/i }).click();
     await page.getByRole('button', { name: /End live trip/i }).click();
     await page.waitForSelector('.itinerary-ranked-card', { timeout: 5_000 });
-    console.log('[E2E] Verified Live Go Mode launch -> Next Step -> End Trip');
+    console.log('[E2E] Verified Live Go Mode launch (LEG X/Y) -> Next Step -> End Trip');
 
     // 8. Verify BottomSheet Maximize & Minimize controls on Mobile + Desktop Floating Sidebar
     const maxBtn = page.locator('[data-testid="sheet-maximize-btn"]');
@@ -426,18 +431,36 @@ async function run() {
     await minBtn.click(); // restore back to 50
 
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.waitForTimeout(250);
+    await page.waitForFunction(
+      () => {
+        const rect = document.querySelector('.bottom-sheet')?.getBoundingClientRect();
+        return Boolean(rect && rect.width >= 380 && rect.width <= 460 && rect.height >= 500);
+      },
+      null,
+      { timeout: 3_000 }
+    );
     const sidebarBox = await page.locator('.bottom-sheet').boundingBox();
     assert.ok(sidebarBox && sidebarBox.width >= 380 && sidebarBox.width <= 460, `Expected ~416px desktop sidebar, got ${sidebarBox?.width}`);
     assert.ok(sidebarBox && sidebarBox.height >= 500, `Expected full-height desktop sidebar, got ${sidebarBox?.height}`);
+    if (process.env.QA_SCREENSHOT_DIR) {
+      await page.screenshot({ path: path.join(process.env.QA_SCREENSHOT_DIR, 'e2e_desktop_directions.png') });
+    }
 
     await maxBtn.click();
-    await page.waitForTimeout(280);
+    await page.waitForFunction(
+      () => (document.querySelector('.bottom-sheet')?.getBoundingClientRect().width ?? 0) >= 550,
+      null,
+      { timeout: 3_000 }
+    );
     const widenedBox = await page.locator('.bottom-sheet').boundingBox();
     assert.ok(widenedBox && widenedBox.width >= 550, `Expected widened maximized desktop panel, got ${widenedBox?.width}`);
 
     await minBtn.click();
-    await page.waitForTimeout(280);
+    await page.waitForFunction(
+      () => (document.querySelector('.bottom-sheet')?.getBoundingClientRect().height ?? 999) < 160,
+      null,
+      { timeout: 3_000 }
+    );
     const collapsedBox = await page.locator('.bottom-sheet').boundingBox();
     assert.ok(collapsedBox && collapsedBox.height < 160, `Expected compact collapsed desktop bar, got ${collapsedBox?.height}`);
     console.log('[E2E] Verified desktop floating sidebar + maximize/collapse toggles');

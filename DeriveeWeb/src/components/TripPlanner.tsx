@@ -962,7 +962,11 @@ export function TripPlanner({
     return buildRankedItineraries(fastestSegments, fewestTransfersSegments, activeProfile);
   }, [fastestSegments, fewestTransfersSegments, lessWalkingSegments, activeProfile]);
 
-  const { itineraries: hydratedItineraries, hydrationStatus } = useRouteHydration(
+  const {
+    itineraries: hydratedItineraries,
+    hydrationStatus,
+    resolvedSelection,
+  } = useRouteHydration(
     multimodalItineraries,
     {
       enabled: hasQueried && !isRouting && multimodalItineraries.length > 0,
@@ -1528,6 +1532,11 @@ export function TripPlanner({
           {hydrationStatus === 'hydrating' && hydratedItineraries.length > 0 && (
             <div class="street-leg-inline-meta" style={{ padding: '4px 0' }}>
               Refining street-level walking & bike geometry...
+            </div>
+          )}
+          {resolvedSelection.didFallback && resolvedSelection.notice && (
+            <div class="street-leg-inline-meta" role="status" style={{ padding: '4px 0' }}>
+              {resolvedSelection.notice}
             </div>
           )}
           <RouteComparisonView

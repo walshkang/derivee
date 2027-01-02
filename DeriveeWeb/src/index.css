@@ -2080,9 +2080,10 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   padding: 6px 14px;
   border-radius: 16px;
   font-size: 13px;
-  border: 1px solid var(--border-color, #ddd);
-  background: transparent;
-  cursor: default;
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  cursor: pointer;
 }
 .mode-pill-active {
   background: #007AFF;
@@ -4712,6 +4713,18 @@ button, a, .bottom-sheet-handle-container, .map-viewport-canvas, .basemap-view-w
   background: #FFB300;
   border-color: #FFB300;
   color: #111116;
+}
+
+.live-go-wait-pill {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 2px 7px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .live-go-controls {
