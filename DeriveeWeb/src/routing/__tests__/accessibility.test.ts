@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeStationAccessibilityReport,
   findOutagesForItinerary,
   normalizeStationKey,
   parseMtaEquipmentOutages,
@@ -98,5 +99,49 @@ describe('MTA Elevator Outages & Step-Free Street Routing', () => {
     assert.equal(normal.status, 'fallback');
     assert.equal(stepFree.status, 'fallback');
     assert.ok(!stepFree.advisory?.includes('staircase'));
+  });
+
+  it('summarizes station accessibility status across outage and ADA states', () => {
+    const outages = parseMtaEquipmentOutages(
+      [
+        {
+          equipment: 'EL234',
+          station: 'Times Sq-42 St',
+          borough: 'MN',
+          equipmenttype: 'EL',
+          serving: 'Mezzanine to platform',
+          reason: 'Repair',
+          isactive: 'Y',
+        },
+        {
+          equipment: 'ES101',
+          station: '14 St-Union Sq',
+          borough: 'MN',
+          equipmenttype: 'ES',
+          serving: 'Upper mezzanine',
+          reason: 'Maintenance',
+          isactive: 'Y',
+        },
+      ],
+      stops
+    );
+
+    const elReport = computeStationAccessibilityReport(10, 'Times Sq - 42 St', outages);
+    assert.equal(elReport.status, 'elevator_outage');
+    assert.match(elReport.headline, /1 ADA elevator outage/);
+
+    const esReport = computeStationAccessibilityReport(20, '14 St - Union Sq', outages);
+    assert.equal(esReport.status, 'escalator_outage');
+    assert.match(esReport.headline, /1 escalator outage/);
+
+    const okReport = computeStationAccessibilityReport(30, 'Atlantic Av - Barclays Ctr', outages, {
+      isAdaStation: true,
+    });
+    assert.equal(okReport.status, 'step_free_ok');
+
+    const stairsReport = computeStationAccessibilityReport(30, 'Atlantic Av - Barclays Ctr', outages, {
+      isAdaStation: false,
+    });
+    assert.equal(stairsReport.status, 'no_elevator');
   });
 });
