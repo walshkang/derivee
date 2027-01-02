@@ -5,6 +5,11 @@ import {
   localToLngLat,
 } from './geoMath.ts';
 import { normalizeStationKey } from './accessibility.ts';
+import {
+  getCityTransitConfig,
+  type CityConsistZone,
+  type CityTransitConfig,
+} from './cityTransitConfig.ts';
 import type {
   RouteItem,
   RoutePatternEntry,
@@ -207,10 +212,69 @@ const CURATED_HUB_EXITS: HubExitSpec[] = [
   },
 ];
 
-function zoneCopy(zone: TrainCarZone): { carLabel: string; carRange: string } {
-  if (zone === 'front') return { carLabel: 'Front cars', carRange: 'Cars 1–3' };
-  if (zone === 'rear') return { carLabel: 'Rear cars', carRange: 'Cars 8–10' };
-  return { carLabel: 'Middle cars', carRange: 'Cars 4–7' };
+export function getConsistZonesForRoute(
+  routeId?: string,
+  cityConfig?: CityTransitConfig
+): CityConsistZone[] {
+  const cfg = cityConfig ?? getCityTransitConfig();
+  const id = (routeId ?? '').toUpperCase();
+  if (id && cfg.consistZonesByRoute[id]) {
+    return cfg.consistZonesByRoute[id];
+  }
+  if (id) {
+    for (const entry of cfg.consistZonesByPrefix) {
+      if (id.startsWith(entry.prefix)) {
+        return entry.zones;
+      }
+    }
+  }
+  return cfg.defaultConsistZones;
+}
+
+export function isPlaceholderExitLabel(label: string): boolean {
+  return /^(main|secondary|alt|alternate)\s+entrance$/i.test(label.trim());
+}
+
+/**
+ * Determine whether a transit leg is non-rail (bus/ferry/jitney) and should skip
+ * car-zone boarding coaching. Only explicit bus stop type `'b'` / `'f'` or bus-style
+ * route codes are excluded; untyped stops default to rail-eligible for compatibility.
+ */
+function isNonRailLeg(
+  boardStop: StopItem | undefined,
+  exitStop: StopItem | undefined,
+  routeLabel: string | undefined
+): boolean {
+  if (boardStop?.t === 'b' || exitStop?.t === 'b') return true;
+  if (boardStop?.t === 'f' || exitStop?.t === 'f') return true;
+  if (boardStop?.t === 's' || boardStop?.t === 'r') return false;
+  if (routeLabel) {
+    const upper = routeLabel.toUpperCase().trim();
+    if (/^(M|B|Q|BX|X|QM|BM|SIM)\d+[A-Z]*$/.test(upper) || upper === 'JIT' || upper.startsWith('FER')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function zoneCopy(
+  zone: TrainCarZone,
+  routeId?: string,
+  cityConfig?: CityTransitConfig
+): { carLabel: string; carRange: string } {
+  const zones = getConsistZonesForRoute(routeId, cityConfig);
+  const match = zones.find((z) => z.id === zone) ?? zones[0];
+  const carLabel = `${match.label} cars`;
+  if (/^\d/.test(match.cars)) {
+    return {
+      carLabel,
+      carRange: match.cars.includes('–') ? `Cars ${match.cars}` : `Car ${match.cars}`,
+    };
+  }
+  return {
+    carLabel,
+    carRange: `${match.label} section`,
+  };
 }
 
 /**
@@ -244,14 +308,16 @@ export function findBestStreetExitForStop(
     h.stationTokens.some((tok) => norm.includes(tok))
   );
   if (!hub || hub.exits.length === 0) return null;
+  const validExits = hub.exits.filter((e) => !isPlaceholderExitLabel(e.label));
+  if (validExits.length === 0) return null;
 
-  let best = hub.exits[0];
+  let best = validExits[0];
   let bestDist = haversineMeters(best.coord, destinationCoord);
-  for (let i = 1; i < hub.exits.length; i++) {
-    const d = haversineMeters(hub.exits[i].coord, destinationCoord);
+  for (let i = 1; i < validExits.length; i++) {
+    const d = haversineMeters(validExits[i].coord, destinationCoord);
     if (d < bestDist) {
       bestDist = d;
-      best = hub.exits[i];
+      best = validExits[i];
     }
   }
   return {
@@ -292,8 +358,12 @@ export function computeItineraryCoaching(params: {
   patternsMap?: RoutePatternEntry[] | null;
   routesMap?: Map<string, RouteItem> | null;
   destinationCoord?: Coordinates;
+  cityId?: string;
+  cityConfig?: CityTransitConfig;
 }): ItineraryCoachingResult {
-  const { segments, stopsMap, patternsMap, routesMap, destinationCoord } = params;
+  const { segments, stopsMap, patternsMap, routesMap, destinationCoord, cityId, cityConfig } =
+    params;
+  const resolvedCityConfig = cityConfig ?? getCityTransitConfig(cityId);
   const byLegIndex: Record<number, LegBoardingCoach> = {};
   if (!segments || segments.length === 0) {
     return { byLegIndex, headline: null };
@@ -323,6 +393,11 @@ export function computeItineraryCoaching(params: {
       : null;
 
     const fromRouteLabel = resolveHumanRouteLabel(seg.route_id, patternsMap, routesMap);
+    // Restrict car-zone and exit coaching to subway/rail legs (skip buses/jitneys/ferries)
+    if (isNonRailLeg(boardStop, exitStop, fromRouteLabel)) {
+      continue;
+    }
+
     const nextRouteLabel = nextEntry
       ? resolveHumanRouteLabel(nextEntry.seg.route_id, patternsMap, routesMap)
       : undefined;
@@ -339,7 +414,7 @@ export function computeItineraryCoaching(params: {
       const nextBoardNorm = nextBoardStop ? normalizeStationKey(nextBoardStop.name) : '';
 
       const rule =
-        fromRouteLabel && nextRouteLabel
+        fromRouteLabel && nextRouteLabel && resolvedCityConfig.cityId === 'nyc'
           ? NYC_TRANSFER_RULES.find(
               (r) =>
                 r.stationTokens.some(
@@ -364,13 +439,13 @@ export function computeItineraryCoaching(params: {
         transferKind = 'stairs';
         const targetText = nextRouteLabel ? `${nextRouteLabel} train` : 'next line';
         const stationText = exitStop?.name || 'transfer station';
-        transferNote = `Board ${zoneCopy(carZone).carLabel.toLowerCase()} for shortest connection to ${targetText} at ${stationText}.`;
+        transferNote = `Board ${zoneCopy(carZone, fromRouteLabel, resolvedCityConfig).carLabel.toLowerCase()} for shortest connection to ${targetText} at ${stationText}.`;
       }
     } else if (exitStop) {
       const targetDest = destinationCoord ?? exitCoord;
       if (targetDest) {
         const bestExit = findBestStreetExitForStop(exitStop.name, targetDest);
-        if (bestExit) {
+        if (bestExit && !isPlaceholderExitLabel(bestExit.label)) {
           bestExitLabel = bestExit.label;
           bestExitDistanceM = bestExit.distanceM;
           finalExitLabel = bestExit.label;
@@ -386,7 +461,7 @@ export function computeItineraryCoaching(params: {
       }
     }
 
-    const { carLabel, carRange } = zoneCopy(carZone);
+    const { carLabel, carRange } = zoneCopy(carZone, fromRouteLabel, resolvedCityConfig);
     const coach: LegBoardingCoach = {
       legIndex,
       carZone,

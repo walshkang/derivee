@@ -172,3 +172,86 @@ export function findOutagesForStop(
     return false;
   });
 }
+
+export interface StationAccessibilityReport {
+  stopId: number | undefined;
+  isAdaStation: boolean;
+  activeElevatorOutages: EquipmentOutage[];
+  activeEscalatorOutages: EquipmentOutage[];
+  status: 'step_free_ok' | 'elevator_outage' | 'escalator_outage' | 'no_elevator';
+  headline: string;
+}
+
+/**
+ * Summarize real-time elevator/escalator accessibility status for a station card
+ * while keeping existing `DeriveeWeb` exported signatures unchanged.
+ */
+export function computeStationAccessibilityReport(
+  stopId: number | undefined,
+  stopName: string | undefined,
+  outages: EquipmentOutage[],
+  options?: { isAdaStation?: boolean }
+): StationAccessibilityReport {
+  const norm = stopName ? normalizeStationKey(stopName) : '';
+  const relevant = (outages ?? []).filter((o) => {
+    if (stopId !== undefined && o.matchedStopIds.includes(stopId)) return true;
+    if (norm && o.normalizedStation) {
+      return (
+        norm === o.normalizedStation ||
+        norm.includes(o.normalizedStation) ||
+        o.normalizedStation.includes(norm)
+      );
+    }
+    return false;
+  });
+
+  const activeElevatorOutages = relevant.filter((o) => o.equipmentType === 'EL');
+  const activeEscalatorOutages = relevant.filter((o) => o.equipmentType === 'ES');
+  const isAdaStation = options?.isAdaStation ?? true;
+
+  if (activeElevatorOutages.length > 0) {
+    return {
+      stopId,
+      isAdaStation,
+      activeElevatorOutages,
+      activeEscalatorOutages,
+      status: 'elevator_outage',
+      headline: `${activeElevatorOutages.length} ADA elevator ${
+        activeElevatorOutages.length === 1 ? 'outage' : 'outages'
+      } reported`,
+    };
+  }
+
+  if (activeEscalatorOutages.length > 0) {
+    return {
+      stopId,
+      isAdaStation,
+      activeElevatorOutages,
+      activeEscalatorOutages,
+      status: 'escalator_outage',
+      headline: `Elevators operational · ${activeEscalatorOutages.length} escalator ${
+        activeEscalatorOutages.length === 1 ? 'outage' : 'outages'
+      }`,
+    };
+  }
+
+  if (!isAdaStation) {
+    return {
+      stopId,
+      isAdaStation: false,
+      activeElevatorOutages: [],
+      activeEscalatorOutages: [],
+      status: 'no_elevator',
+      headline: 'Stairs-only station (no street elevator)',
+    };
+  }
+
+  return {
+    stopId,
+    isAdaStation: true,
+    activeElevatorOutages: [],
+    activeEscalatorOutages: [],
+    status: 'step_free_ok',
+    headline: 'Step-free ADA accessible station',
+  };
+}
