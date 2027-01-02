@@ -6,12 +6,15 @@ import {
   estimateStreetDistanceMeters,
   evaluateDockGate,
   getCacheKeyForStreetLeg,
+  getCityBridgePortals,
+  getCityWaterBarriers,
   isInManhattanGrid,
   makeStreetLegCacheKey,
   reconcileStreetLegsWithItinerary,
   segmentsCrossBarrier,
   streetDurationSeconds,
 } from '../streetRouting.ts';
+import { isValidCoordForCity } from '../cityTransitConfig.ts';
 import type { BikeDock, MultimodalItinerary } from '../../types/streetRouting.ts';
 
 describe('Offline NYC Street Routing Core (Wave M-S1)', () => {
@@ -308,5 +311,32 @@ describe('Offline NYC Street Routing Core (Wave M-S1)', () => {
       },
     });
     assert.equal(pruned.itinerary, null);
+  });
+
+  it('blocks lower-harbor East/Hudson River crossings and skips NYC barriers for non-NYC cities', () => {
+    const redHook = { lat: 40.668, lng: -74.006 };
+    const bayonneEast = { lat: 40.668, lng: -74.035 };
+
+    // Lower-harbor mouth (40.660..40.675) added from Vneon 3-way merge
+    const harborCross = segmentsCrossBarrier(bayonneEast, redHook, 'nyc');
+    assert.equal(harborCross.blocked, true);
+
+    const harborLeg = computeOfflineStreetLeg({
+      key: 'walk:lower-harbor',
+      mode: 'walk',
+      from: bayonneEast,
+      to: redHook,
+    });
+    assert.equal(harborLeg.status, 'no_path');
+
+    // Non-NYC cities do not inherit NYC river barriers or bridge portals
+    const nonNyc = segmentsCrossBarrier(bayonneEast, redHook, 'bos');
+    assert.equal(nonNyc.blocked, false);
+    assert.equal(getCityBridgePortals('bos').length, 0);
+    assert.equal(Object.keys(getCityWaterBarriers('bos')).length, 0);
+    assert.ok(getCityBridgePortals('nyc').length >= 15);
+    assert.equal(isValidCoordForCity(40.75, -73.98, 'nyc'), true);
+    assert.equal(isValidCoordForCity(37.77, -122.4, 'nyc'), false);
+    assert.equal(isValidCoordForCity(42.36, -71.06, 'bos'), true);
   });
 });

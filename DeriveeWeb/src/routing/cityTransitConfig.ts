@@ -62,10 +62,10 @@ export const NYC_TRANSIT_CONFIG: CityTransitConfig = {
   cityId: 'nyc',
   gridBearingDeg: MANHATTAN_GRID_BEARING,
   bounds: {
-    minLat: 40.48,
-    maxLat: 40.92,
-    minLng: -74.26,
-    maxLng: -73.7,
+    minLat: 40.45,
+    maxLat: 41.05,
+    minLng: -74.35,
+    maxLng: -73.6,
   },
   defaultConsistZones: TEN_CAR_ZONES,
   consistZonesByRoute: {
@@ -110,4 +110,29 @@ const CITY_CONFIG_BY_ID: Record<string, CityTransitConfig> = {
 export function getCityTransitConfig(cityId?: string): CityTransitConfig {
   if (!cityId) return NYC_TRANSIT_CONFIG;
   return CITY_CONFIG_BY_ID[cityId.trim().toLowerCase()] ?? DEFAULT_TRANSIT_CONFIG;
+}
+
+export function isValidCoordForCity(
+  lat: unknown,
+  lng: unknown,
+  cityId?: string
+): boolean {
+  if (
+    typeof lat !== 'number' ||
+    typeof lng !== 'number' ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng)
+  ) {
+    return false;
+  }
+  const bounds = getCityTransitConfig(cityId).bounds;
+  if (!bounds) {
+    return lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+  }
+  return (
+    lat >= bounds.minLat &&
+    lat <= bounds.maxLat &&
+    lng >= bounds.minLng &&
+    lng <= bounds.maxLng
+  );
 }
